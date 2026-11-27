@@ -498,6 +498,93 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 	//
 
+	// YEOU: per-frame time budget for first-time texture uploads. A texture that has never been uploaded and would
+	// start after the budget is spent is left for a later frame, and the draw that needed it is skipped (the renderer
+	// asks yeouDeferred() after setProgram), so a freshly loaded object appears a frame or two later instead of the
+	// frame stalling on many large uploads at once. Updates of textures already on the GPU are never deferred, and the
+	// first upload of each frame always goes through so loading keeps moving. Budget <= 0 turns this off.
+
+	let _uploadBudget = 0;
+	let _uploadSpent = 0;
+	let _uploadsThisFrame = 0;
+	let _uploadFrameAt = - Infinity;
+	let _uploadLoopAt = - Infinity;
+	let _deferred = false;
+	let _uploadSuspended = false;
+
+	function yeouSuspendBudget( suspended ) {
+
+		_uploadSuspended = suspended;
+
+	}
+
+	function yeouUploadFrame( now ) {
+
+		_uploadSpent = 0;
+		_uploadsThisFrame = 0;
+		_uploadFrameAt = now;
+		_uploadLoopAt = now;
+
+	}
+
+	function yeouUploadBudget( budget, now ) {
+
+		_uploadBudget = budget;
+
+		// apps that draw from their own requestAnimationFrame never call yeouUploadFrame: fall back to one budget per render() at most every 8 ms
+		if ( now - _uploadLoopAt > 100 && now - _uploadFrameAt >= 8 ) {
+
+			_uploadSpent = 0;
+			_uploadsThisFrame = 0;
+			_uploadFrameAt = now;
+
+		}
+
+	}
+
+	function yeouClearDeferred() {
+
+		_deferred = false;
+
+	}
+
+	function yeouDeferred() {
+
+		return _deferred;
+
+	}
+
+	function firstUploadAllowed( textureProperties ) {
+
+		if ( _uploadBudget <= 0 || _uploadSuspended || textureProperties.__version !== undefined ) return true;
+
+		if ( _uploadsThisFrame > 0 && _uploadSpent >= _uploadBudget ) {
+
+			_deferred = true;
+			return false;
+
+		}
+
+		return true;
+
+	}
+
+	function budgetedUpload( upload, textureProperties, texture, slot ) {
+
+		if ( _uploadBudget <= 0 || _uploadSuspended || textureProperties.__version !== undefined ) {
+
+			upload( textureProperties, texture, slot );
+			return;
+
+		}
+
+		const t0 = performance.now();
+		upload( textureProperties, texture, slot );
+		_uploadSpent += performance.now() - t0;
+		_uploadsThisFrame ++;
+
+	}
+
 	function setTexture2D( texture, slot ) {
 
 		const textureProperties = properties.get( texture );
@@ -516,9 +603,9 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 				console.warn( 'THREE.WebGLRenderer: Texture marked for update but image is incomplete' );
 
-			} else {
+			} else if ( firstUploadAllowed( textureProperties ) ) {
 
-				uploadTexture( textureProperties, texture, slot );
+				budgetedUpload( uploadTexture, textureProperties, texture, slot );
 				return;
 
 			}
@@ -533,9 +620,9 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 		const textureProperties = properties.get( texture );
 
-		if ( texture.version > 0 && textureProperties.__version !== texture.version ) {
+		if ( texture.version > 0 && textureProperties.__version !== texture.version && firstUploadAllowed( textureProperties ) ) {
 
-			uploadTexture( textureProperties, texture, slot );
+			budgetedUpload( uploadTexture, textureProperties, texture, slot );
 			return;
 
 		}
@@ -548,9 +635,9 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 		const textureProperties = properties.get( texture );
 
-		if ( texture.version > 0 && textureProperties.__version !== texture.version ) {
+		if ( texture.version > 0 && textureProperties.__version !== texture.version && firstUploadAllowed( textureProperties ) ) {
 
-			uploadTexture( textureProperties, texture, slot );
+			budgetedUpload( uploadTexture, textureProperties, texture, slot );
 			return;
 
 		}
@@ -563,9 +650,9 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 		const textureProperties = properties.get( texture );
 
-		if ( texture.version > 0 && textureProperties.__version !== texture.version ) {
+		if ( texture.version > 0 && textureProperties.__version !== texture.version && firstUploadAllowed( textureProperties ) ) {
 
-			uploadCubeTexture( textureProperties, texture, slot );
+			budgetedUpload( uploadCubeTexture, textureProperties, texture, slot );
 			return;
 
 		}
@@ -2155,6 +2242,12 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 	this.setTexture2DArray = setTexture2DArray;
 	this.setTexture3D = setTexture3D;
 	this.setTextureCube = setTextureCube;
+
+	this.yeouUploadFrame = yeouUploadFrame; // YEOU: first-upload budget
+	this.yeouUploadBudget = yeouUploadBudget;
+	this.yeouClearDeferred = yeouClearDeferred;
+	this.yeouDeferred = yeouDeferred;
+	this.yeouSuspendBudget = yeouSuspendBudget;
 	this.rebindTextures = rebindTextures;
 	this.setupRenderTarget = setupRenderTarget;
 	this.updateRenderTargetMipmap = updateRenderTargetMipmap;

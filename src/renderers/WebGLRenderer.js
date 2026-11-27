@@ -145,7 +145,16 @@ class WebGLRenderer {
 			 * Give each instanced object its own vertex array object (WebGLBindingStates).
 			 * @type {boolean}
 			 */
-			vaoPerInstance: true
+			vaoPerInstance: true,
+
+			/**
+			 * Milliseconds per frame for first-time texture uploads (WebGLTextures). A draw whose texture would start
+			 * uploading after the budget is spent is skipped until a later frame. 0 (default) turns the budget off.
+			 * Only enable it around per-frame drawing: a render that is drawn once and cached (impostor or shadow
+			 * bakes, ground caches) would keep the skipped object out of the cache. The shadow pass is never budgeted.
+			 * @type {number}
+			 */
+			textureUploadBudget: 0
 
 		};
 
@@ -773,6 +782,8 @@ class WebGLRenderer {
 
 			const program = setProgram( camera, scene, geometry, material, object );
 
+			if ( textures.yeouDeferred() ) return; // YEOU: a texture of this draw waits for a later frame's upload budget
+
 			state.setMaterial( material, frontFaceCW );
 
 			//
@@ -1119,6 +1130,8 @@ class WebGLRenderer {
 
 		function onAnimationFrame( time ) {
 
+			if ( textures !== undefined ) textures.yeouUploadFrame( performance.now() ); // YEOU: first-upload budget per frame
+
 			if ( onAnimationFrameCallback ) onAnimationFrameCallback( time );
 
 		}
@@ -1168,6 +1181,8 @@ class WebGLRenderer {
 			setArrayUniformCache( _this.yeou.uniformArrayCache ); // YEOU: see this.yeou
 			setProgramSort( _this.yeou.programSort ); // YEOU
 			setVaoPerInstance( _this.yeou.vaoPerInstance ); // YEOU
+			textures.yeouUploadBudget( _this.yeou.textureUploadBudget, performance.now() ); // YEOU
+			textures.yeouClearDeferred(); // YEOU
 
 			// update scene graph
 
@@ -1241,7 +1256,9 @@ class WebGLRenderer {
 
 			const shadowsArray = currentRenderState.state.shadowsArray;
 
+			textures.yeouSuspendBudget( true ); // YEOU: shadow maps may be cached by the app, never skip draws there
 			shadowMap.render( shadowsArray, scene, camera );
+			textures.yeouSuspendBudget( false ); // YEOU
 
 			if ( _clippingEnabled === true ) clipping.endShadows();
 
@@ -2067,6 +2084,8 @@ class WebGLRenderer {
 				}
 
 			}
+
+			if ( refreshMaterial ) textures.yeouClearDeferred(); // YEOU: textures are bound again below, so a deferral is re-decided
 
 			// skinning and morph target uniforms must be set even if material didn't change
 			// auto-setting of texture unit for bone and morph texture must go before other textures
