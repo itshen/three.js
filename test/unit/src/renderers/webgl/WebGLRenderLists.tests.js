@@ -81,7 +81,8 @@ export default QUnit.module( 'Renderers', () => {
 						groupOrder: 0,
 						renderOrder: 0,
 						z: 0.5,
-						group: {}
+						group: {},
+						program: - 1 // YEOU: program-first opaque sort
 					},
 					'The first transparent render list item is structured correctly.'
 				);
@@ -99,7 +100,8 @@ export default QUnit.module( 'Renderers', () => {
 						groupOrder: 1,
 						renderOrder: 0,
 						z: 1.5,
-						group: {}
+						group: {},
+						program: - 1 // YEOU: program-first opaque sort
 					},
 					'The second transparent render list item is structured correctly.'
 				);
@@ -117,7 +119,8 @@ export default QUnit.module( 'Renderers', () => {
 						groupOrder: 2,
 						renderOrder: 0,
 						z: 2.5,
-						group: {}
+						group: {},
+						program: - 1 // YEOU: program-first opaque sort
 					},
 					'The first opaque render list item is structured correctly.'
 				);
@@ -135,7 +138,8 @@ export default QUnit.module( 'Renderers', () => {
 						groupOrder: 3,
 						renderOrder: 0,
 						z: 3.5,
-						group: {}
+						group: {},
+						program: - 1 // YEOU: program-first opaque sort
 					},
 					'The second opaque render list item is structured correctly.'
 				);
@@ -175,7 +179,8 @@ export default QUnit.module( 'Renderers', () => {
 						groupOrder: 0,
 						renderOrder: 0,
 						z: 0.5,
-						group: {}
+						group: {},
+						program: - 1 // YEOU: program-first opaque sort
 					},
 					'The first transparent render list item is structured correctly.'
 				);
@@ -193,7 +198,8 @@ export default QUnit.module( 'Renderers', () => {
 						groupOrder: 1,
 						renderOrder: 0,
 						z: 1.5,
-						group: {}
+						group: {},
+						program: - 1 // YEOU: program-first opaque sort
 					},
 					'The second transparent render list item is structured correctly.'
 				);
@@ -211,7 +217,8 @@ export default QUnit.module( 'Renderers', () => {
 						groupOrder: 2,
 						renderOrder: 0,
 						z: 2.5,
-						group: {}
+						group: {},
+						program: - 1 // YEOU: program-first opaque sort
 					},
 					'The first opaque render list item is structured correctly.'
 				);
@@ -229,7 +236,8 @@ export default QUnit.module( 'Renderers', () => {
 						groupOrder: 3,
 						renderOrder: 0,
 						z: 3.5,
-						group: {}
+						group: {},
+						program: - 1 // YEOU: program-first opaque sort
 					},
 					'The second opaque render list item is structured correctly.'
 				);

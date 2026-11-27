@@ -47,7 +47,49 @@ function reversePainterSortStable( a, b ) {
 }
 
 
-function WebGLRenderList() {
+// YEOU: opaque items sorted by shader program first, then material, then depth. Upstream sorts
+// by material id only, so materials that share one program interleave and every switch back
+// re-runs the full uniform upload of that program (lights included). Toggled per frame through
+// WebGLRenderer.yeou.programSort; transparent and transmissive lists are untouched.
+let _programSort = true;
+
+function setProgramSort( enabled ) {
+
+	_programSort = enabled;
+
+}
+
+function programPainterSortStable( a, b ) {
+
+	if ( a.groupOrder !== b.groupOrder ) {
+
+		return a.groupOrder - b.groupOrder;
+
+	} else if ( a.renderOrder !== b.renderOrder ) {
+
+		return a.renderOrder - b.renderOrder;
+
+	} else if ( a.program !== b.program ) {
+
+		return a.program - b.program;
+
+	} else if ( a.material.id !== b.material.id ) {
+
+		return a.material.id - b.material.id;
+
+	} else if ( a.z !== b.z ) {
+
+		return a.z - b.z;
+
+	} else {
+
+		return a.id - b.id;
+
+	}
+
+}
+
+function WebGLRenderList( properties ) {
 
 	const renderItems = [];
 	let renderItemsIndex = 0;
@@ -66,6 +108,17 @@ function WebGLRenderList() {
 
 	}
 
+	// YEOU: id of the program this material drew with last; -1 before its first compile
+	function programIdOf( material ) {
+
+		if ( properties === undefined ) return - 1;
+
+		const program = properties.get( material ).currentProgram;
+
+		return program !== undefined ? program.id : - 1;
+
+	}
+
 	function getNextRenderItem( object, geometry, material, groupOrder, z, group ) {
 
 		let renderItem = renderItems[ renderItemsIndex ];
@@ -80,7 +133,8 @@ function WebGLRenderList() {
 				groupOrder: groupOrder,
 				renderOrder: object.renderOrder,
 				z: z,
-				group: group
+				group: group,
+				program: programIdOf( material ) // YEOU: sort key, see programPainterSortStable
 			};
 
 			renderItems[ renderItemsIndex ] = renderItem;
@@ -95,6 +149,7 @@ function WebGLRenderList() {
 			renderItem.renderOrder = object.renderOrder;
 			renderItem.z = z;
 			renderItem.group = group;
+			renderItem.program = programIdOf( material ); // YEOU
 
 		}
 
@@ -146,7 +201,7 @@ function WebGLRenderList() {
 
 	function sort( customOpaqueSort, customTransparentSort ) {
 
-		if ( opaque.length > 1 ) opaque.sort( customOpaqueSort || painterSortStable );
+		if ( opaque.length > 1 ) opaque.sort( customOpaqueSort || ( _programSort && properties !== undefined ? programPainterSortStable : painterSortStable ) ); // YEOU
 		if ( transmissive.length > 1 ) transmissive.sort( customTransparentSort || reversePainterSortStable );
 		if ( transparent.length > 1 ) transparent.sort( customTransparentSort || reversePainterSortStable );
 
@@ -188,7 +243,7 @@ function WebGLRenderList() {
 
 }
 
-function WebGLRenderLists() {
+function WebGLRenderLists( properties ) {
 
 	let lists = new WeakMap();
 
@@ -199,14 +254,14 @@ function WebGLRenderLists() {
 
 		if ( listArray === undefined ) {
 
-			list = new WebGLRenderList();
+			list = new WebGLRenderList( properties );
 			lists.set( scene, [ list ] );
 
 		} else {
 
 			if ( renderCallDepth >= listArray.length ) {
 
-				list = new WebGLRenderList();
+				list = new WebGLRenderList( properties );
 				listArray.push( list );
 
 			} else {
@@ -235,4 +290,4 @@ function WebGLRenderLists() {
 }
 
 
-export { WebGLRenderLists, WebGLRenderList };
+export { WebGLRenderLists, WebGLRenderList, setProgramSort };

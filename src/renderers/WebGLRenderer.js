@@ -43,7 +43,7 @@ import { WebGLMorphtargets } from './webgl/WebGLMorphtargets.js';
 import { WebGLObjects } from './webgl/WebGLObjects.js';
 import { WebGLPrograms } from './webgl/WebGLPrograms.js';
 import { WebGLProperties } from './webgl/WebGLProperties.js';
-import { WebGLRenderLists } from './webgl/WebGLRenderLists.js';
+import { WebGLRenderLists, setProgramSort } from './webgl/WebGLRenderLists.js';
 import { WebGLRenderStates } from './webgl/WebGLRenderStates.js';
 import { WebGLRenderTarget } from './WebGLRenderTarget.js';
 import { WebGLShadowMap } from './webgl/WebGLShadowMap.js';
@@ -133,7 +133,13 @@ class WebGLRenderer {
 			 * Skip re-uploading array uniforms whose values equal the last upload (WebGLUniforms).
 			 * @type {boolean}
 			 */
-			uniformArrayCache: true
+			uniformArrayCache: true,
+
+			/**
+			 * Sort opaque items by program, then material, then depth (WebGLRenderLists).
+			 * @type {boolean}
+			 */
+			programSort: true
 
 		};
 
@@ -319,7 +325,7 @@ class WebGLRenderer {
 			clipping = new WebGLClipping( properties );
 			programCache = new WebGLPrograms( _this, cubemaps, cubeuvmaps, extensions, capabilities, bindingStates, clipping );
 			materials = new WebGLMaterials( _this, properties );
-			renderLists = new WebGLRenderLists();
+			renderLists = new WebGLRenderLists( properties ); // YEOU: program-first opaque sort
 			renderStates = new WebGLRenderStates( extensions );
 			background = new WebGLBackground( _this, cubemaps, cubeuvmaps, state, objects, _alpha, premultipliedAlpha );
 			shadowMap = new WebGLShadowMap( _this, objects, capabilities );
@@ -1154,6 +1160,7 @@ class WebGLRenderer {
 			if ( _isContextLost === true ) return;
 
 			setArrayUniformCache( _this.yeou.uniformArrayCache ); // YEOU: see this.yeou
+			setProgramSort( _this.yeou.programSort ); // YEOU
 
 			// update scene graph
 
