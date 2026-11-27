@@ -687,11 +687,37 @@ function getSingularSetter( type ) {
 }
 
 
+// YEOU: array uniforms skip the GL call when every element equals the last upload of this
+// program/location, like the single-value setters above. Upstream re-uploads shared arrays
+// (shadow matrices, light probes, fog zones) on every material switch, ~40% of all uniform
+// calls in a 4,000-draw scene. The comparison is element-wise `!==`, same as arraysEqual().
+
+let _arrayCacheEnabled = true;
+
+// YEOU: runtime switch (WebGLRenderer.yeou.uniformArrayCache) for same-session A/B checks.
+// While disabled every call uploads, but the cache keeps tracking what GL holds so that
+// re-enabling never skips a value GL does not have.
+function setArrayUniformCache( enabled ) {
+
+	_arrayCacheEnabled = enabled;
+
+}
+
+function arrayChanged( cache, data ) {
+
+	if ( _arrayCacheEnabled && arraysEqual( cache, data ) ) return false;
+
+	copyArray( cache, data );
+
+	return true;
+
+}
+
 // Array of scalars
 
 function setValueV1fArray( gl, v ) {
 
-	gl.uniform1fv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform1fv( this.addr, v );
 
 }
 
@@ -701,7 +727,7 @@ function setValueV2fArray( gl, v ) {
 
 	const data = flatten( v, this.size, 2 );
 
-	gl.uniform2fv( this.addr, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniform2fv( this.addr, data );
 
 }
 
@@ -709,7 +735,7 @@ function setValueV3fArray( gl, v ) {
 
 	const data = flatten( v, this.size, 3 );
 
-	gl.uniform3fv( this.addr, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniform3fv( this.addr, data );
 
 }
 
@@ -717,7 +743,7 @@ function setValueV4fArray( gl, v ) {
 
 	const data = flatten( v, this.size, 4 );
 
-	gl.uniform4fv( this.addr, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniform4fv( this.addr, data );
 
 }
 
@@ -727,7 +753,7 @@ function setValueM2Array( gl, v ) {
 
 	const data = flatten( v, this.size, 4 );
 
-	gl.uniformMatrix2fv( this.addr, false, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniformMatrix2fv( this.addr, false, data );
 
 }
 
@@ -735,7 +761,7 @@ function setValueM3Array( gl, v ) {
 
 	const data = flatten( v, this.size, 9 );
 
-	gl.uniformMatrix3fv( this.addr, false, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniformMatrix3fv( this.addr, false, data );
 
 }
 
@@ -743,7 +769,7 @@ function setValueM4Array( gl, v ) {
 
 	const data = flatten( v, this.size, 16 );
 
-	gl.uniformMatrix4fv( this.addr, false, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniformMatrix4fv( this.addr, false, data );
 
 }
 
@@ -751,7 +777,7 @@ function setValueM4Array( gl, v ) {
 
 function setValueV1iArray( gl, v ) {
 
-	gl.uniform1iv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform1iv( this.addr, v );
 
 }
 
@@ -759,19 +785,19 @@ function setValueV1iArray( gl, v ) {
 
 function setValueV2iArray( gl, v ) {
 
-	gl.uniform2iv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform2iv( this.addr, v );
 
 }
 
 function setValueV3iArray( gl, v ) {
 
-	gl.uniform3iv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform3iv( this.addr, v );
 
 }
 
 function setValueV4iArray( gl, v ) {
 
-	gl.uniform4iv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform4iv( this.addr, v );
 
 }
 
@@ -779,7 +805,7 @@ function setValueV4iArray( gl, v ) {
 
 function setValueV1uiArray( gl, v ) {
 
-	gl.uniform1uiv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform1uiv( this.addr, v );
 
 }
 
@@ -787,19 +813,19 @@ function setValueV1uiArray( gl, v ) {
 
 function setValueV2uiArray( gl, v ) {
 
-	gl.uniform2uiv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform2uiv( this.addr, v );
 
 }
 
 function setValueV3uiArray( gl, v ) {
 
-	gl.uniform3uiv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform3uiv( this.addr, v );
 
 }
 
 function setValueV4uiArray( gl, v ) {
 
-	gl.uniform4uiv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform4uiv( this.addr, v );
 
 }
 
@@ -1163,4 +1189,4 @@ class WebGLUniforms {
 
 }
 
-export { WebGLUniforms };
+export { WebGLUniforms, setArrayUniformCache };

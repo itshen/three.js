@@ -49,7 +49,7 @@ import { WebGLRenderTarget } from './WebGLRenderTarget.js';
 import { WebGLShadowMap } from './webgl/WebGLShadowMap.js';
 import { WebGLState } from './webgl/WebGLState.js';
 import { WebGLTextures } from './webgl/WebGLTextures.js';
-import { WebGLUniforms } from './webgl/WebGLUniforms.js';
+import { WebGLUniforms, setArrayUniformCache } from './webgl/WebGLUniforms.js';
 import { WebGLUtils } from './webgl/WebGLUtils.js';
 import { WebXRManager } from './webxr/WebXRManager.js';
 import { WebGLMaterials } from './webgl/WebGLMaterials.js';
@@ -123,6 +123,18 @@ class WebGLRenderer {
 			 * @type {?Function}
 			 */
 			onShaderError: null
+		};
+
+		// YEOU: switches for the fork's render-path changes, all on by default. They exist so a
+		// change can be toggled inside one running page and compared frame for frame.
+		this.yeou = {
+
+			/**
+			 * Skip re-uploading array uniforms whose values equal the last upload (WebGLUniforms).
+			 * @type {boolean}
+			 */
+			uniformArrayCache: true
+
 		};
 
 		// clearing
@@ -1140,6 +1152,8 @@ class WebGLRenderer {
 			}
 
 			if ( _isContextLost === true ) return;
+
+			setArrayUniformCache( _this.yeou.uniformArrayCache ); // YEOU: see this.yeou
 
 			// update scene graph
 
