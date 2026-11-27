@@ -29,7 +29,7 @@ import { Vector4 } from '../math/Vector4.js';
 import { WebGLAnimation } from './webgl/WebGLAnimation.js';
 import { WebGLAttributes } from './webgl/WebGLAttributes.js';
 import { WebGLBackground } from './webgl/WebGLBackground.js';
-import { WebGLBindingStates } from './webgl/WebGLBindingStates.js';
+import { WebGLBindingStates, setVaoPerInstance } from './webgl/WebGLBindingStates.js';
 import { WebGLBufferRenderer } from './webgl/WebGLBufferRenderer.js';
 import { WebGLCapabilities } from './webgl/WebGLCapabilities.js';
 import { WebGLClipping } from './webgl/WebGLClipping.js';
@@ -139,7 +139,13 @@ class WebGLRenderer {
 			 * Sort opaque items by program, then material, then depth (WebGLRenderLists).
 			 * @type {boolean}
 			 */
-			programSort: true
+			programSort: true,
+
+			/**
+			 * Give each instanced object its own vertex array object (WebGLBindingStates).
+			 * @type {boolean}
+			 */
+			vaoPerInstance: true
 
 		};
 
@@ -1161,6 +1167,7 @@ class WebGLRenderer {
 
 			setArrayUniformCache( _this.yeou.uniformArrayCache ); // YEOU: see this.yeou
 			setProgramSort( _this.yeou.programSort ); // YEOU
+			setVaoPerInstance( _this.yeou.vaoPerInstance ); // YEOU
 
 			// update scene graph
 

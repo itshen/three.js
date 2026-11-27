@@ -1,10 +1,24 @@
 ﻿import { IntType } from '../../constants.js';
 
+// YEOU: instanced objects get their own VAO. Upstream keys a VAO by geometry, program and wireframe only, so two
+// InstancedMeshes sharing a geometry (e.g. a culled twin with its own instanceMatrix) flip the instanceMatrix binding
+// on one VAO and redo every vertexAttribPointer on each switch. Off restores the upstream key.
+let _vaoPerInstance = true;
+
+function setVaoPerInstance( enabled ) {
+
+	_vaoPerInstance = enabled;
+
+}
+
 function WebGLBindingStates( gl, attributes ) {
 
 	const maxVertexAttributes = gl.getParameter( gl.MAX_VERTEX_ATTRIBS );
 
 	const bindingStates = {};
+
+	// YEOU: object.id -> [ geometryId, programId, stateKey ][] for the per-instance VAOs, released on object dispose
+	const objectStates = {};
 
 	const defaultState = createBindingState( null );
 	let currentState = defaultState;
@@ -14,7 +28,7 @@ function WebGLBindingStates( gl, attributes ) {
 
 		let updateBuffers = false;
 
-		const state = getBindingState( geometry, program, material );
+		const state = getBindingState( geometry, program, material, object );
 
 		if ( currentState !== state ) {
 
@@ -67,9 +81,11 @@ function WebGLBindingStates( gl, attributes ) {
 
 	}
 
-	function getBindingState( geometry, program, material ) {
+	function getBindingState( geometry, program, material, object ) {
 
-		const wireframe = ( material.wireframe === true );
+		const perInstance = _vaoPerInstance && object !== undefined && object.instanceMatrix !== undefined && object.instanceMatrix !== null;
+
+		const wireframe = perInstance ? ( material.wireframe === true ) + '_' + object.id : ( material.wireframe === true );
 
 		let programMap = bindingStates[ geometry.id ];
 
@@ -96,9 +112,54 @@ function WebGLBindingStates( gl, attributes ) {
 			state = createBindingState( createVertexArrayObject() );
 			stateMap[ wireframe ] = state;
 
+			if ( perInstance ) {
+
+				let list = objectStates[ object.id ];
+
+				if ( list === undefined ) {
+
+					list = [];
+					objectStates[ object.id ] = list;
+					object.addEventListener( 'dispose', onObjectDispose );
+
+				}
+
+				list.push( [ geometry.id, program.id, wireframe ] );
+
+			}
+
 		}
 
 		return state;
+
+	}
+
+	function onObjectDispose( event ) {
+
+		const object = event.target;
+
+		object.removeEventListener( 'dispose', onObjectDispose );
+
+		const list = objectStates[ object.id ];
+
+		if ( list === undefined ) return;
+
+		for ( let i = 0; i < list.length; i ++ ) {
+
+			const [ geometryId, programId, key ] = list[ i ];
+			const programMap = bindingStates[ geometryId ];
+			if ( programMap === undefined ) continue;
+			const stateMap = programMap[ programId ];
+			if ( stateMap === undefined || stateMap[ key ] === undefined ) continue;
+
+			if ( currentState === stateMap[ key ] ) reset();
+
+			deleteVertexArrayObject( stateMap[ key ].object );
+			delete stateMap[ key ];
+
+		}
+
+		delete objectStates[ object.id ];
 
 	}
 
@@ -591,4 +652,4 @@ function WebGLBindingStates( gl, attributes ) {
 }
 
 
-export { WebGLBindingStates };
+export { WebGLBindingStates, setVaoPerInstance };
