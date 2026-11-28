@@ -259,6 +259,7 @@ import './src/renderers/webgl/WebGLProperties.tests.js';
 import './src/renderers/webgl/WebGLRenderLists.tests.js';
 import './src/renderers/webgl/WebGLShader.tests.js';
 import './src/renderers/webgl/WebGLShadowMap.tests.js';
+import './src/renderers/webgl/WebGLShadowCache.tests.js'; // YEOU: layered shadow cache helpers
 import './src/renderers/webgl/WebGLState.tests.js';
 import './src/renderers/webgl/WebGLTextures.tests.js';
 import './src/renderers/webgl/WebGLUniforms.tests.js';
