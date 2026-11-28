@@ -154,7 +154,15 @@ class WebGLRenderer {
 			 * bakes, ground caches) would keep the skipped object out of the cache. The shadow pass is never budgeted.
 			 * @type {number}
 			 */
-			textureUploadBudget: 0
+			textureUploadBudget: 0,
+
+			/**
+			 * Skip draws of an InstancedMesh with count 0 and of an InstancedBufferGeometry with instanceCount 0
+			 * before any program or state work (upstream binds everything and issues an empty draw call).
+			 * onBeforeRender / onAfterRender still run.
+			 * @type {boolean}
+			 */
+			skipEmptyDraws: true
 
 		};
 
@@ -777,6 +785,8 @@ class WebGLRenderer {
 		this.renderBufferDirect = function ( camera, scene, geometry, material, object, group ) {
 
 			if ( scene === null ) scene = _emptyScene; // renderBufferDirect second parameter used to be fog (could be null)
+
+			if ( _this.yeou.skipEmptyDraws === true && ( ( object.isInstancedMesh === true && object.count === 0 ) || ( geometry.isInstancedBufferGeometry === true && geometry.instanceCount === 0 ) ) ) return; // YEOU: see this.yeou
 
 			const frontFaceCW = ( object.isMesh && object.matrixWorld.determinant() < 0 );
 
