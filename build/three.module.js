@@ -15152,11 +15152,25 @@ function WebGLBackground( renderer, cubemaps, cubeuvmaps, state, objects, alpha,
 
 }
 
+// YEOU: instanced objects get their own VAO. Upstream keys a VAO by geometry, program and wireframe only, so two
+// InstancedMeshes sharing a geometry (e.g. a culled twin with its own instanceMatrix) flip the instanceMatrix binding
+// on one VAO and redo every vertexAttribPointer on each switch. Off restores the upstream key.
+let _vaoPerInstance = true;
+
+function setVaoPerInstance( enabled ) {
+
+	_vaoPerInstance = enabled;
+
+}
+
 function WebGLBindingStates( gl, attributes ) {
 
 	const maxVertexAttributes = gl.getParameter( gl.MAX_VERTEX_ATTRIBS );
 
 	const bindingStates = {};
+
+	// YEOU: object.id -> [ geometryId, programId, stateKey ][] for the per-instance VAOs, released on object dispose
+	const objectStates = {};
 
 	const defaultState = createBindingState( null );
 	let currentState = defaultState;
@@ -15166,7 +15180,7 @@ function WebGLBindingStates( gl, attributes ) {
 
 		let updateBuffers = false;
 
-		const state = getBindingState( geometry, program, material );
+		const state = getBindingState( geometry, program, material, object );
 
 		if ( currentState !== state ) {
 
@@ -15219,9 +15233,11 @@ function WebGLBindingStates( gl, attributes ) {
 
 	}
 
-	function getBindingState( geometry, program, material ) {
+	function getBindingState( geometry, program, material, object ) {
 
-		const wireframe = ( material.wireframe === true );
+		const perInstance = _vaoPerInstance && object !== undefined && object.instanceMatrix !== undefined && object.instanceMatrix !== null;
+
+		const wireframe = perInstance ? ( material.wireframe === true ) + '_' + object.id : ( material.wireframe === true );
 
 		let programMap = bindingStates[ geometry.id ];
 
@@ -15248,9 +15264,54 @@ function WebGLBindingStates( gl, attributes ) {
 			state = createBindingState( createVertexArrayObject() );
 			stateMap[ wireframe ] = state;
 
+			if ( perInstance ) {
+
+				let list = objectStates[ object.id ];
+
+				if ( list === undefined ) {
+
+					list = [];
+					objectStates[ object.id ] = list;
+					object.addEventListener( 'dispose', onObjectDispose );
+
+				}
+
+				list.push( [ geometry.id, program.id, wireframe ] );
+
+			}
+
 		}
 
 		return state;
+
+	}
+
+	function onObjectDispose( event ) {
+
+		const object = event.target;
+
+		object.removeEventListener( 'dispose', onObjectDispose );
+
+		const list = objectStates[ object.id ];
+
+		if ( list === undefined ) return;
+
+		for ( let i = 0; i < list.length; i ++ ) {
+
+			const [ geometryId, programId, key ] = list[ i ];
+			const programMap = bindingStates[ geometryId ];
+			if ( programMap === undefined ) continue;
+			const stateMap = programMap[ programId ];
+			if ( stateMap === undefined || stateMap[ key ] === undefined ) continue;
+
+			if ( currentState === stateMap[ key ] ) reset();
+
+			deleteVertexArrayObject( stateMap[ key ].object );
+			delete stateMap[ key ];
+
+		}
+
+		delete objectStates[ object.id ];
 
 	}
 
@@ -18839,11 +18900,37 @@ function getSingularSetter( type ) {
 }
 
 
+// YEOU: array uniforms skip the GL call when every element equals the last upload of this
+// program/location, like the single-value setters above. Upstream re-uploads shared arrays
+// (shadow matrices, light probes, fog zones) on every material switch, ~40% of all uniform
+// calls in a 4,000-draw scene. The comparison is element-wise `!==`, same as arraysEqual().
+
+let _arrayCacheEnabled = true;
+
+// YEOU: runtime switch (WebGLRenderer.yeou.uniformArrayCache) for same-session A/B checks.
+// While disabled every call uploads, but the cache keeps tracking what GL holds so that
+// re-enabling never skips a value GL does not have.
+function setArrayUniformCache( enabled ) {
+
+	_arrayCacheEnabled = enabled;
+
+}
+
+function arrayChanged( cache, data ) {
+
+	if ( _arrayCacheEnabled && arraysEqual( cache, data ) ) return false;
+
+	copyArray( cache, data );
+
+	return true;
+
+}
+
 // Array of scalars
 
 function setValueV1fArray( gl, v ) {
 
-	gl.uniform1fv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform1fv( this.addr, v );
 
 }
 
@@ -18853,7 +18940,7 @@ function setValueV2fArray( gl, v ) {
 
 	const data = flatten( v, this.size, 2 );
 
-	gl.uniform2fv( this.addr, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniform2fv( this.addr, data );
 
 }
 
@@ -18861,7 +18948,7 @@ function setValueV3fArray( gl, v ) {
 
 	const data = flatten( v, this.size, 3 );
 
-	gl.uniform3fv( this.addr, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniform3fv( this.addr, data );
 
 }
 
@@ -18869,7 +18956,7 @@ function setValueV4fArray( gl, v ) {
 
 	const data = flatten( v, this.size, 4 );
 
-	gl.uniform4fv( this.addr, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniform4fv( this.addr, data );
 
 }
 
@@ -18879,7 +18966,7 @@ function setValueM2Array( gl, v ) {
 
 	const data = flatten( v, this.size, 4 );
 
-	gl.uniformMatrix2fv( this.addr, false, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniformMatrix2fv( this.addr, false, data );
 
 }
 
@@ -18887,7 +18974,7 @@ function setValueM3Array( gl, v ) {
 
 	const data = flatten( v, this.size, 9 );
 
-	gl.uniformMatrix3fv( this.addr, false, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniformMatrix3fv( this.addr, false, data );
 
 }
 
@@ -18895,7 +18982,7 @@ function setValueM4Array( gl, v ) {
 
 	const data = flatten( v, this.size, 16 );
 
-	gl.uniformMatrix4fv( this.addr, false, data );
+	if ( arrayChanged( this.cache, data ) ) gl.uniformMatrix4fv( this.addr, false, data );
 
 }
 
@@ -18903,7 +18990,7 @@ function setValueM4Array( gl, v ) {
 
 function setValueV1iArray( gl, v ) {
 
-	gl.uniform1iv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform1iv( this.addr, v );
 
 }
 
@@ -18911,19 +18998,19 @@ function setValueV1iArray( gl, v ) {
 
 function setValueV2iArray( gl, v ) {
 
-	gl.uniform2iv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform2iv( this.addr, v );
 
 }
 
 function setValueV3iArray( gl, v ) {
 
-	gl.uniform3iv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform3iv( this.addr, v );
 
 }
 
 function setValueV4iArray( gl, v ) {
 
-	gl.uniform4iv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform4iv( this.addr, v );
 
 }
 
@@ -18931,7 +19018,7 @@ function setValueV4iArray( gl, v ) {
 
 function setValueV1uiArray( gl, v ) {
 
-	gl.uniform1uiv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform1uiv( this.addr, v );
 
 }
 
@@ -18939,19 +19026,19 @@ function setValueV1uiArray( gl, v ) {
 
 function setValueV2uiArray( gl, v ) {
 
-	gl.uniform2uiv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform2uiv( this.addr, v );
 
 }
 
 function setValueV3uiArray( gl, v ) {
 
-	gl.uniform3uiv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform3uiv( this.addr, v );
 
 }
 
 function setValueV4uiArray( gl, v ) {
 
-	gl.uniform4uiv( this.addr, v );
+	if ( arrayChanged( this.cache, v ) ) gl.uniform4uiv( this.addr, v );
 
 }
 
@@ -21283,7 +21370,49 @@ function reversePainterSortStable( a, b ) {
 }
 
 
-function WebGLRenderList() {
+// YEOU: opaque items sorted by shader program first, then material, then depth. Upstream sorts
+// by material id only, so materials that share one program interleave and every switch back
+// re-runs the full uniform upload of that program (lights included). Toggled per frame through
+// WebGLRenderer.yeou.programSort; transparent and transmissive lists are untouched.
+let _programSort = true;
+
+function setProgramSort( enabled ) {
+
+	_programSort = enabled;
+
+}
+
+function programPainterSortStable( a, b ) {
+
+	if ( a.groupOrder !== b.groupOrder ) {
+
+		return a.groupOrder - b.groupOrder;
+
+	} else if ( a.renderOrder !== b.renderOrder ) {
+
+		return a.renderOrder - b.renderOrder;
+
+	} else if ( a.program !== b.program ) {
+
+		return a.program - b.program;
+
+	} else if ( a.material.id !== b.material.id ) {
+
+		return a.material.id - b.material.id;
+
+	} else if ( a.z !== b.z ) {
+
+		return a.z - b.z;
+
+	} else {
+
+		return a.id - b.id;
+
+	}
+
+}
+
+function WebGLRenderList( properties ) {
 
 	const renderItems = [];
 	let renderItemsIndex = 0;
@@ -21302,6 +21431,17 @@ function WebGLRenderList() {
 
 	}
 
+	// YEOU: id of the program this material drew with last; -1 before its first compile
+	function programIdOf( material ) {
+
+		if ( properties === undefined ) return - 1;
+
+		const program = properties.get( material ).currentProgram;
+
+		return program !== undefined ? program.id : - 1;
+
+	}
+
 	function getNextRenderItem( object, geometry, material, groupOrder, z, group ) {
 
 		let renderItem = renderItems[ renderItemsIndex ];
@@ -21316,7 +21456,8 @@ function WebGLRenderList() {
 				groupOrder: groupOrder,
 				renderOrder: object.renderOrder,
 				z: z,
-				group: group
+				group: group,
+				program: programIdOf( material ) // YEOU: sort key, see programPainterSortStable
 			};
 
 			renderItems[ renderItemsIndex ] = renderItem;
@@ -21331,6 +21472,7 @@ function WebGLRenderList() {
 			renderItem.renderOrder = object.renderOrder;
 			renderItem.z = z;
 			renderItem.group = group;
+			renderItem.program = programIdOf( material ); // YEOU
 
 		}
 
@@ -21382,7 +21524,7 @@ function WebGLRenderList() {
 
 	function sort( customOpaqueSort, customTransparentSort ) {
 
-		if ( opaque.length > 1 ) opaque.sort( customOpaqueSort || painterSortStable );
+		if ( opaque.length > 1 ) opaque.sort( customOpaqueSort || ( _programSort && properties !== undefined ? programPainterSortStable : painterSortStable ) ); // YEOU
 		if ( transmissive.length > 1 ) transmissive.sort( customTransparentSort || reversePainterSortStable );
 		if ( transparent.length > 1 ) transparent.sort( customTransparentSort || reversePainterSortStable );
 
@@ -21424,7 +21566,7 @@ function WebGLRenderList() {
 
 }
 
-function WebGLRenderLists() {
+function WebGLRenderLists( properties ) {
 
 	let lists = new WeakMap();
 
@@ -21435,14 +21577,14 @@ function WebGLRenderLists() {
 
 		if ( listArray === undefined ) {
 
-			list = new WebGLRenderList();
+			list = new WebGLRenderList( properties );
 			lists.set( scene, [ list ] );
 
 		} else {
 
 			if ( renderCallDepth >= listArray.length ) {
 
-				list = new WebGLRenderList();
+				list = new WebGLRenderList( properties );
 				listArray.push( list );
 
 			} else {
@@ -24631,6 +24773,93 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 	//
 
+	// YEOU: per-frame time budget for first-time texture uploads. A texture that has never been uploaded and would
+	// start after the budget is spent is left for a later frame, and the draw that needed it is skipped (the renderer
+	// asks yeouDeferred() after setProgram), so a freshly loaded object appears a frame or two later instead of the
+	// frame stalling on many large uploads at once. Updates of textures already on the GPU are never deferred, and the
+	// first upload of each frame always goes through so loading keeps moving. Budget <= 0 turns this off.
+
+	let _uploadBudget = 0;
+	let _uploadSpent = 0;
+	let _uploadsThisFrame = 0;
+	let _uploadFrameAt = - Infinity;
+	let _uploadLoopAt = - Infinity;
+	let _deferred = false;
+	let _uploadSuspended = false;
+
+	function yeouSuspendBudget( suspended ) {
+
+		_uploadSuspended = suspended;
+
+	}
+
+	function yeouUploadFrame( now ) {
+
+		_uploadSpent = 0;
+		_uploadsThisFrame = 0;
+		_uploadFrameAt = now;
+		_uploadLoopAt = now;
+
+	}
+
+	function yeouUploadBudget( budget, now ) {
+
+		_uploadBudget = budget;
+
+		// apps that draw from their own requestAnimationFrame never call yeouUploadFrame: fall back to one budget per render() at most every 8 ms
+		if ( now - _uploadLoopAt > 100 && now - _uploadFrameAt >= 8 ) {
+
+			_uploadSpent = 0;
+			_uploadsThisFrame = 0;
+			_uploadFrameAt = now;
+
+		}
+
+	}
+
+	function yeouClearDeferred() {
+
+		_deferred = false;
+
+	}
+
+	function yeouDeferred() {
+
+		return _deferred;
+
+	}
+
+	function firstUploadAllowed( textureProperties ) {
+
+		if ( _uploadBudget <= 0 || _uploadSuspended || textureProperties.__version !== undefined ) return true;
+
+		if ( _uploadsThisFrame > 0 && _uploadSpent >= _uploadBudget ) {
+
+			_deferred = true;
+			return false;
+
+		}
+
+		return true;
+
+	}
+
+	function budgetedUpload( upload, textureProperties, texture, slot ) {
+
+		if ( _uploadBudget <= 0 || _uploadSuspended || textureProperties.__version !== undefined ) {
+
+			upload( textureProperties, texture, slot );
+			return;
+
+		}
+
+		const t0 = performance.now();
+		upload( textureProperties, texture, slot );
+		_uploadSpent += performance.now() - t0;
+		_uploadsThisFrame ++;
+
+	}
+
 	function setTexture2D( texture, slot ) {
 
 		const textureProperties = properties.get( texture );
@@ -24649,9 +24878,9 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 				console.warn( 'THREE.WebGLRenderer: Texture marked for update but image is incomplete' );
 
-			} else {
+			} else if ( firstUploadAllowed( textureProperties ) ) {
 
-				uploadTexture( textureProperties, texture, slot );
+				budgetedUpload( uploadTexture, textureProperties, texture, slot );
 				return;
 
 			}
@@ -24666,9 +24895,9 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 		const textureProperties = properties.get( texture );
 
-		if ( texture.version > 0 && textureProperties.__version !== texture.version ) {
+		if ( texture.version > 0 && textureProperties.__version !== texture.version && firstUploadAllowed( textureProperties ) ) {
 
-			uploadTexture( textureProperties, texture, slot );
+			budgetedUpload( uploadTexture, textureProperties, texture, slot );
 			return;
 
 		}
@@ -24681,9 +24910,9 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 		const textureProperties = properties.get( texture );
 
-		if ( texture.version > 0 && textureProperties.__version !== texture.version ) {
+		if ( texture.version > 0 && textureProperties.__version !== texture.version && firstUploadAllowed( textureProperties ) ) {
 
-			uploadTexture( textureProperties, texture, slot );
+			budgetedUpload( uploadTexture, textureProperties, texture, slot );
 			return;
 
 		}
@@ -24696,9 +24925,9 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 		const textureProperties = properties.get( texture );
 
-		if ( texture.version > 0 && textureProperties.__version !== texture.version ) {
+		if ( texture.version > 0 && textureProperties.__version !== texture.version && firstUploadAllowed( textureProperties ) ) {
 
-			uploadCubeTexture( textureProperties, texture, slot );
+			budgetedUpload( uploadCubeTexture, textureProperties, texture, slot );
 			return;
 
 		}
@@ -26288,6 +26517,12 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 	this.setTexture2DArray = setTexture2DArray;
 	this.setTexture3D = setTexture3D;
 	this.setTextureCube = setTextureCube;
+
+	this.yeouUploadFrame = yeouUploadFrame; // YEOU: first-upload budget
+	this.yeouUploadBudget = yeouUploadBudget;
+	this.yeouClearDeferred = yeouClearDeferred;
+	this.yeouDeferred = yeouDeferred;
+	this.yeouSuspendBudget = yeouSuspendBudget;
 	this.rebindTextures = rebindTextures;
 	this.setupRenderTarget = setupRenderTarget;
 	this.updateRenderTargetMipmap = updateRenderTargetMipmap;
@@ -28844,6 +29079,39 @@ class WebGLRenderer {
 			onShaderError: null
 		};
 
+		// YEOU: switches for the fork's render-path changes, all on by default. They exist so a
+		// change can be toggled inside one running page and compared frame for frame.
+		this.yeou = {
+
+			/**
+			 * Skip re-uploading array uniforms whose values equal the last upload (WebGLUniforms).
+			 * @type {boolean}
+			 */
+			uniformArrayCache: true,
+
+			/**
+			 * Sort opaque items by program, then material, then depth (WebGLRenderLists).
+			 * @type {boolean}
+			 */
+			programSort: true,
+
+			/**
+			 * Give each instanced object its own vertex array object (WebGLBindingStates).
+			 * @type {boolean}
+			 */
+			vaoPerInstance: true,
+
+			/**
+			 * Milliseconds per frame for first-time texture uploads (WebGLTextures). A draw whose texture would start
+			 * uploading after the budget is spent is skipped until a later frame. 0 (default) turns the budget off.
+			 * Only enable it around per-frame drawing: a render that is drawn once and cached (impostor or shadow
+			 * bakes, ground caches) would keep the skipped object out of the cache. The shadow pass is never budgeted.
+			 * @type {number}
+			 */
+			textureUploadBudget: 0
+
+		};
+
 		// clearing
 
 		this.autoClear = true;
@@ -29026,7 +29294,7 @@ class WebGLRenderer {
 			clipping = new WebGLClipping( properties );
 			programCache = new WebGLPrograms( _this, cubemaps, cubeuvmaps, extensions, capabilities, bindingStates, clipping );
 			materials = new WebGLMaterials( _this, properties );
-			renderLists = new WebGLRenderLists();
+			renderLists = new WebGLRenderLists( properties ); // YEOU: program-first opaque sort
 			renderStates = new WebGLRenderStates( extensions );
 			background = new WebGLBackground( _this, cubemaps, cubeuvmaps, state, objects, _alpha, premultipliedAlpha );
 			shadowMap = new WebGLShadowMap( _this, objects, capabilities );
@@ -29468,6 +29736,8 @@ class WebGLRenderer {
 
 			const program = setProgram( camera, scene, geometry, material, object );
 
+			if ( textures.yeouDeferred() ) return; // YEOU: a texture of this draw waits for a later frame's upload budget
+
 			state.setMaterial( material, frontFaceCW );
 
 			//
@@ -29814,6 +30084,8 @@ class WebGLRenderer {
 
 		function onAnimationFrame( time ) {
 
+			if ( textures !== undefined ) textures.yeouUploadFrame( performance.now() ); // YEOU: first-upload budget per frame
+
 			if ( onAnimationFrameCallback ) onAnimationFrameCallback( time );
 
 		}
@@ -29859,6 +30131,12 @@ class WebGLRenderer {
 			}
 
 			if ( _isContextLost === true ) return;
+
+			setArrayUniformCache( _this.yeou.uniformArrayCache ); // YEOU: see this.yeou
+			setProgramSort( _this.yeou.programSort ); // YEOU
+			setVaoPerInstance( _this.yeou.vaoPerInstance ); // YEOU
+			textures.yeouUploadBudget( _this.yeou.textureUploadBudget, performance.now() ); // YEOU
+			textures.yeouClearDeferred(); // YEOU
 
 			// update scene graph
 
@@ -29932,7 +30210,9 @@ class WebGLRenderer {
 
 			const shadowsArray = currentRenderState.state.shadowsArray;
 
+			textures.yeouSuspendBudget( true ); // YEOU: shadow maps may be cached by the app, never skip draws there
 			shadowMap.render( shadowsArray, scene, camera );
+			textures.yeouSuspendBudget( false ); // YEOU
 
 			if ( _clippingEnabled === true ) clipping.endShadows();
 
@@ -30758,6 +31038,8 @@ class WebGLRenderer {
 				}
 
 			}
+
+			if ( refreshMaterial ) textures.yeouClearDeferred(); // YEOU: textures are bound again below, so a deferral is re-decided
 
 			// skinning and morph target uniforms must be set even if material didn't change
 			// auto-setting of texture unit for bone and morph texture must go before other textures
