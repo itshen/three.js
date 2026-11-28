@@ -11,10 +11,12 @@ import { Vector2 } from '../../math/Vector2.js';
 import { Frustum } from '../../math/Frustum.js';
 
 import * as vsm from '../shaders/ShaderLib/vsm.glsl.js';
+import { WebGLShadowCache } from './WebGLShadowCache.js'; // YEOU
 
 function WebGLShadowMap( renderer, objects, capabilities ) {
 
 	let _frustum = new Frustum();
+	let _exclude = null; // YEOU: Set of objects renderPass() skips, see renderPass
 
 	const _shadowMapSize = new Vector2(),
 		_viewportSize = new Vector2(),
@@ -69,12 +71,35 @@ function WebGLShadowMap( renderer, objects, capabilities ) {
 	this.type = PCFShadowMap;
 	let _previousType = this.type;
 
+	// YEOU: layered shadow cache (static / sway / dynamic layers, partial static redraws). Off until cache.enabled is set.
+	// When it can handle the frame it draws through renderPass() below and returns true; otherwise the upstream path runs.
+	this.cache = new WebGLShadowCache( renderer, this, renderPass );
+
 	this.render = function ( lights, scene, camera ) {
 
 		if ( scope.enabled === false ) return;
 		if ( scope.autoUpdate === false && scope.needsUpdate === false ) return;
 
 		if ( lights.length === 0 ) return;
+
+		if ( scope.cache.enabled === true && scope.cache.render( lights, scene, camera ) === true ) { // YEOU
+
+			scope.needsUpdate = false;
+			return;
+
+		}
+
+		renderPass( lights, scene, camera, null );
+
+	};
+
+	// YEOU: the body of upstream render(), with hooks for the shadow cache. `pass` is null for the upstream behaviour, or
+	//   { clear: function called instead of renderer.clear() right after the map is bound (viewport still unset),
+	//     frustum: culling frustum used instead of shadow.getFrustum() (the projection is left alone),
+	//     exclude: Set of objects skipped together with their subtrees,
+	//     objects: array of objects drawn instead of the scene }
+	// The shadow camera matrices are always recomputed from the light, so every pass rasterizes exactly like a full one.
+	function renderPass( lights, scene, camera, pass ) {
 
 		const currentRenderTarget = renderer.getRenderTarget();
 		const activeCubeFace = renderer.getActiveCubeFace();
@@ -90,8 +115,10 @@ function WebGLShadowMap( renderer, objects, capabilities ) {
 
 		// check for shadow map type changes
 
-		const toVSM = ( _previousType !== VSMShadowMap && this.type === VSMShadowMap );
-		const fromVSM = ( _previousType === VSMShadowMap && this.type !== VSMShadowMap );
+		const toVSM = ( _previousType !== VSMShadowMap && scope.type === VSMShadowMap );
+		const fromVSM = ( _previousType === VSMShadowMap && scope.type !== VSMShadowMap );
+
+		_exclude = pass !== null ? pass.exclude : null; // YEOU
 
 		// render depth map
 
@@ -139,7 +166,7 @@ function WebGLShadowMap( renderer, objects, capabilities ) {
 
 			if ( shadow.map === null || toVSM === true || fromVSM === true ) {
 
-				const pars = ( this.type !== VSMShadowMap ) ? { minFilter: NearestFilter, magFilter: NearestFilter } : {};
+				const pars = ( scope.type !== VSMShadowMap ) ? { minFilter: NearestFilter, magFilter: NearestFilter } : {};
 
 				if ( shadow.map !== null ) {
 
@@ -155,7 +182,7 @@ function WebGLShadowMap( renderer, objects, capabilities ) {
 			}
 
 			renderer.setRenderTarget( shadow.map );
-			renderer.clear();
+			if ( pass !== null && pass.clear ) pass.clear(); else renderer.clear(); // YEOU
 
 			const viewportCount = shadow.getViewportCount();
 
@@ -174,15 +201,23 @@ function WebGLShadowMap( renderer, objects, capabilities ) {
 
 				shadow.updateMatrices( light, vp );
 
-				_frustum = shadow.getFrustum();
+				_frustum = ( pass !== null && pass.frustum ) ? pass.frustum : shadow.getFrustum(); // YEOU
 
-				renderObject( scene, camera, shadow.camera, light, this.type );
+				if ( pass !== null && pass.objects ) { // YEOU
+
+					for ( let k = 0, kl = pass.objects.length; k < kl; k ++ ) renderObject( pass.objects[ k ], camera, shadow.camera, light, scope.type );
+
+				} else {
+
+					renderObject( scene, camera, shadow.camera, light, scope.type );
+
+				}
 
 			}
 
 			// do blur pass for VSM
 
-			if ( shadow.isPointLightShadow !== true && this.type === VSMShadowMap ) {
+			if ( shadow.isPointLightShadow !== true && scope.type === VSMShadowMap ) {
 
 				VSMPass( shadow, camera );
 
@@ -192,13 +227,15 @@ function WebGLShadowMap( renderer, objects, capabilities ) {
 
 		}
 
-		_previousType = this.type;
+		_exclude = null; // YEOU
+
+		_previousType = scope.type;
 
 		scope.needsUpdate = false;
 
 		renderer.setRenderTarget( currentRenderTarget, activeCubeFace, activeMipmapLevel );
 
-	};
+	}
 
 	function VSMPass( shadow, camera ) {
 
@@ -331,6 +368,7 @@ function WebGLShadowMap( renderer, objects, capabilities ) {
 	function renderObject( object, camera, shadowCamera, light, type ) {
 
 		if ( object.visible === false ) return;
+		if ( _exclude !== null && _exclude.has( object ) ) return; // YEOU: see renderPass
 
 		const visible = object.layers.test( camera.layers );
 
