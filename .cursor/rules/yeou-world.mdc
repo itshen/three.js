@@ -1,0 +1,66 @@
+---
+description: 这个仓库是 three.js 的 fork，为 Yeou World 魔改，以后也给别的项目用。改源码、提交、合并上游、导出快照给下游项目之前读
+alwaysApply: true
+---
+
+# 这个仓库是为 Yeou World 魔改的 three.js
+
+这是官方 `mrdoob/three.js` 的 fork（`origin` 是创始人个人账号下的 fork，`upstream` 是官方）。创始人 2026-11-10 02:24 建立，目的是对渲染器做改动，编译后服务 Yeou World 项目；02:40 要求两个仓库都写规则，方便互通。另一边的规则在 Yeou World 仓库的 `.cursor/rules/three-fork.mdc`，两份讲的是同一件事，改一边要同步另一边。
+
+用户用中文沟通，AI 的回复、提问、汇报用简体中文。本文件和提交信息正文也用简体中文，提交类型前缀（`feat:` `fix:` `docs:` `chore:`）保持英文。
+
+## 定位（2026-11-28 13:15 起）
+
+创始人：“我觉得，引擎（three.js)层面的改动，都应该落到魔改版引擎上。因为这个引擎以后还可以做别的事。”“我接受这个版本不随公网版本升级而升级，这个就是我们极致炼化的版本，针对 UE 5 炼化的版本。”
+
+- 这个仓库是自有引擎。Yeou World 里凡是改 three 行为的东西（渲染器、阴影图、绘制调用、着色器拼装、上传、剔除、后期管线的全屏绘制）都搬到这里，做成正式接口；Yeou World 只调用，不在运行时替换 three 的方法，也不读私有字段。搬迁计划在 Yeou World 的 `docs/prd/PRD_District3DRender.md` 第 10 章。
+- 判断标准：改的是「three 怎么画」，写在这里；「画什么、什么时候画」（场景、模型、LOD、调度）留在 Yeou World。
+- 这里的能力要做成通用的：不认 Yeou World 的物体名、`userData` 约定和业务概念，用对象属性或渲染器选项表达（例如物体自己声明阴影缓存层）。
+- 不再跟官方版本升级。下面「合并官方更新」一节只在创始人明确要求时执行。
+
+## 交付方式（2026-11-28 15:01 起）
+
+创始人在选择窗口里选了「把魔改版的构建产物固定进 Yeou World，作为 workspace 包」，补充：“和我们这个仓库强绑定，可以写到 rule”；随后又说：“但我们以后别的项目也会用到的。”
+
+- 下游项目不直接依赖这个仓库，各自内置一份快照。Yeou World 的快照在 `packages/three`，依赖写 `"three": "workspace:*"`，和这里强绑定。
+- 快照只用 `utils/exportVendor.mjs` 导出：`node ~/Documents/GitHub/three.js/utils/exportVendor.mjs <下游项目>/packages/three`。脚本只拷构建时会 import 的文本文件（`build/three.module.js`、`build/three.cjs`、`examples/jsm`、字体 JSON），写 `FORK.json` 记分支和提交；源码有未提交改动或 `build/` 比 `src/` 旧时拒绝导出。
+- 以后别的项目也用同一个脚本导出自己的快照。所以这里只放通用能力（见「定位」第三条），哪个项目特有的东西都不进来。
+- 不发布 npm 包。
+
+## 分支
+
+- `dev`：和官方保持一致，**不在上面改**，只用来 `git fetch upstream` 之后快进。
+- `custom/r169`：当前魔改分支，基于官方 `r169` tag。Yeou World 目前用的是 `three@0.169`，从同一个版本起步，替换时不用同时处理 API 差异。
+- 想基于更新的官方版本魔改，从 `r187` 或 `dev` 另开 `custom/rXXX` 分支，不改动已有的 `custom/*`。
+- 已推送的分支不 rebase，不 force push。合并官方更新用 `git merge`。
+
+## 怎么改
+
+1. **公开 API 不删、不改签名。** 只增加或改内部行为。不改变像素的性能改动（`renderer.yeou` 里那些）可以默认打开，但要留开关；会改变行为或需要调用方配合的能力（例如阴影缓存）默认关闭，由选项或对象属性打开，没打开时行为和官方 r169 一致。别的项目拿到快照时，没用到的魔改能力不能改变它们的画面。
+2. **每处改动在代码里标一行 `// YEOU:` 加原因。** 合并官方更新时，用 `git grep -n 'YEOU:'` 就能找到所有魔改点。
+3. 一个提交只做一件事，提交信息写清改了哪个模块、为什么。魔改点集中，不顺手格式化或重排官方代码（会让以后合并上游全是冲突）。
+4. 不放 Yeou World 的业务代码、人物、剧情、密钥、服务器地址。这里只放通用的渲染器能力。
+5. 新增示例或测试放在 `examples/`、`test/` 里和官方同样的位置。
+6. 注释语言和官方一致（英文），Yeou World 仓库里的韩文注释规则只管那边的仓库。
+
+## 编译与交付给 Yeou World
+
+- 改了 `src/`、`examples/jsm/` 之后：
+  - **开发中**：Yeou World 用 `YEOU_THREE_DIR=~/Documents/GitHub/three.js YEOU_THREE_ENTRY=src pnpm dev` 直接读 `src/Three.js`，不用编译。不加 `YEOU_THREE_ENTRY` 时读本仓库的 `build/three.module.js`。启动日志 `[three-fork] three -> <本仓库>/…` 说明接上的是这里；`three -> packages/three (…)` 说明用的是 Yeou World 里的快照。
+  - **交付**：在本仓库执行 `npm install`（只需第一次）和 `npm run build`。r169 的 `build/` 是提交进 Git 的，改了源码要把重新生成的 `build/` 单独做一个提交（`chore: 重新生成 build`），不要和源码改动混在一起。然后在 Yeou World 根目录执行 `node ~/Documents/GitHub/three.js/utils/exportVendor.mjs packages/three`，在 Yeou World 提交快照。
+- 接口变化要告诉 Yeou World：新增或改了 API 时，在回复里列出，Yeou World 那边要补 `@types/three` 的类型声明，并在它的 `docs/CHANGELOG.md` 里记下本仓的提交短哈希。
+- 导出脚本要拷的文件有变化（例如下游开始用 WebGPU 构建）时，改 `utils/exportVendor.mjs` 的 `COPY`、`SKIP`，单独提交。
+
+## 合并官方更新（只在创始人明确要求时）
+
+1. `git fetch upstream`，在 `dev` 上快进到官方最新。
+2. 在 `custom/*` 分支上 `git merge` 官方的目标版本 tag，不 rebase。
+3. 冲突按 `git grep -n 'YEOU:'` 的魔改点逐个读懂两边意图再合并，不整边丢弃。
+4. 合并后跑 `npm run lint-core`、`npm run test-unit`，再重新 `npm run build`，并在 Yeou World 里用 `YEOU_THREE_DIR` 看一次 3D 街区和城市生成（Yeou World 里最重的两个 three 使用方），确认没有退化，再导出快照。
+5. 基础版本变了，Yeou World 的 `@types/three` 版本也要跟着换；在回复里指出，由创始人决定是否一起升级。
+
+## 提交与推送
+
+- 这是创始人个人账号下的仓库，推送只在创始人明确要求时进行。
+- 不提交 `node_modules/`、本机路径和临时文件。临时脚本和对比图放 `scratch/`（已在本地忽略，不进 Git）。
+- 过程文件不删，整理只用复制。
