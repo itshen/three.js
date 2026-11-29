@@ -1,7 +1,15 @@
 export default /* glsl */`
 #ifdef USE_EMISSIVEMAP
 
-	vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );
+	#ifdef YEOU_LOD_BIAS
+
+		vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv, yeouLodBias );
+
+	#else
+
+		vec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );
+
+	#endif
 
 	totalEmissiveRadiance *= emissiveColor.rgb;
 

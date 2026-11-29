@@ -747,6 +747,7 @@ function WebGLProgram( renderer, cacheKey, parameters, bindingStates ) {
 			parameters.useFog && parameters.fogExp2 ? '#define FOG_EXP2' : '',
 
 			parameters.alphaToCoverage ? '#define ALPHA_TO_COVERAGE' : '',
+			parameters.yeouLodBias ? '#define YEOU_LOD_BIAS\nuniform float yeouLodBias;' : '', // YEOU: see Material.yeouLodBias
 			parameters.map ? '#define USE_MAP' : '',
 			parameters.matcap ? '#define USE_MATCAP' : '',
 			parameters.envMap ? '#define USE_ENVMAP' : '',

@@ -366,6 +366,19 @@ export default QUnit.module( 'Materials', () => {
 
 		} );
 
+		// YEOU
+		QUnit.test( 'yeouLodBias', ( assert ) => {
+
+			const object = new Material();
+			assert.strictEqual( object.yeouLodBias, null, 'off (upstream sampling) by default' );
+
+			object.yeouLodBias = - 0.5;
+			const copy = new Material().copy( object );
+			assert.strictEqual( copy.yeouLodBias, - 0.5, 'copy() carries the bias' );
+			assert.strictEqual( object.clone().yeouLodBias, - 0.5, 'clone() carries the bias' );
+
+		} );
+
 	} );
 
 } );

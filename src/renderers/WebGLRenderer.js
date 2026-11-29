@@ -167,6 +167,15 @@ class WebGLRenderer {
 			skipEmptyDraws: true,
 
 			/**
+			 * Mip LOD bias added to the map and emissiveMap lookups of every material that opts in with
+			 * Material.yeouLodBias (a number). Materials left at null sample exactly as upstream. Typical use: a small
+			 * negative value while a temporal resolve (TAA) is on, so fine grids such as window panes stay legible at a
+			 * distance; under temporal upscaling also add log2( internal / output resolution ). Changing it never recompiles.
+			 * @type {number}
+			 */
+			textureLodBias: 0,
+
+			/**
 			 * Per-instance frustum culling of InstancedMesh camera draws (WebGLInstanceCull): only the instances whose
 			 * sphere touches the camera frustum are drawn, from a compacted copy of their per-instance data. Shadow maps
 			 * draw every instance and the mesh's own attributes are never written. See InstancedMesh.instanceCull.
@@ -2292,6 +2301,13 @@ class WebGLRenderer {
 			if ( material.isSpriteMaterial ) {
 
 				p_uniforms.setValue( _gl, 'center', object.center );
+
+			}
+
+			// YEOU: see this.yeou.textureLodBias. The setter caches the last value, so this is a no-op unless it changed
+			if ( material.yeouLodBias !== null && material.yeouLodBias !== undefined ) {
+
+				p_uniforms.setValue( _gl, 'yeouLodBias', material.yeouLodBias + _this.yeou.textureLodBias );
 
 			}
 

@@ -201,6 +201,7 @@ function WebGLPrograms( renderer, cubemaps, cubeuvmaps, extensions, capabilities
 			supportsVertexTextures: SUPPORTS_VERTEX_TEXTURES,
 			outputColorSpace: ( currentRenderTarget === null ) ? renderer.outputColorSpace : ( currentRenderTarget.isXRRenderTarget === true ? currentRenderTarget.texture.colorSpace : LinearSRGBColorSpace ),
 			alphaToCoverage: !! material.alphaToCoverage,
+			yeouLodBias: material.yeouLodBias !== null && material.yeouLodBias !== undefined, // YEOU: see Material.yeouLodBias
 
 			map: HAS_MAP,
 			matcap: HAS_MATCAP,
@@ -463,6 +464,7 @@ function WebGLPrograms( renderer, cubemaps, cubeuvmaps, extensions, capabilities
 		array.push( parameters.numClippingPlanes );
 		array.push( parameters.numClipIntersection );
 		array.push( parameters.depthPacking );
+		array.push( parameters.yeouLodBias ? 1 : 0 ); // YEOU
 
 	}
 
