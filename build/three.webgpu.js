@@ -7233,6 +7233,11 @@ class Object3D extends EventDispatcher {
 		this.layers = new Layers();
 		this.visible = true;
 
+		// YEOU: when true, camera renders (WebGLRenderer.render) skip this object and its whole subtree, while shadow
+		// maps still draw it and its visibility stays unchanged for the shadow cache. For static things the app has
+		// found to be outside the view or occluded: their shadows stay without a shadow-map redraw.
+		this.viewCulled = false;
+
 		this.castShadow = false;
 		this.receiveShadow = false;
 
@@ -8114,6 +8119,7 @@ class Object3D extends EventDispatcher {
 
 		this.layers.mask = source.layers.mask;
 		this.visible = source.visible;
+		this.viewCulled = source.viewCulled;
 
 		this.castShadow = source.castShadow;
 		this.receiveShadow = source.receiveShadow;
