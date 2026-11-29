@@ -56,6 +56,7 @@ import { WebGLUtils } from './webgl/WebGLUtils.js';
 import { WebXRManager } from './webxr/WebXRManager.js';
 import { WebGLMaterials } from './webgl/WebGLMaterials.js';
 import { WebGLUniformsGroups } from './webgl/WebGLUniformsGroups.js';
+import { WebGLFrameUniforms } from './webgl/WebGLFrameUniforms.js'; // YEOU: shared frame uniform blocks
 import { createCanvasElement, probeAsync, toNormalizedProjectionMatrix, toReversedProjectionMatrix, warnOnce } from '../utils.js';
 import { ColorManagement } from '../math/ColorManagement.js';
 
@@ -203,7 +204,16 @@ class WebGLRenderer {
 
 				Object3D.INCREMENTAL_MATRIX = value === true;
 
-			}
+			},
+
+			/**
+			 * Camera uniforms (projectionMatrix, viewMatrix, cameraPosition, isOrthographic, logDepthBufFC) of every
+			 * non-raw program, and light / shadow uniforms of lit programs, come from two uniform buffers written once
+			 * per camera and lights state instead of being set program by program (WebGLFrameUniforms). Part of the
+			 * program cache key: toggling it switches programs on the next draw. RawShaderMaterial is never affected.
+			 * @type {boolean}
+			 */
+			sharedFrameUBO: true
 
 		};
 
@@ -371,6 +381,7 @@ class WebGLRenderer {
 		let background, morphtargets, bufferRenderer, indexedBufferRenderer;
 
 		let utils, bindingStates, uniformsGroups, instanceCull;
+		let frameUniforms; // YEOU
 
 		function initGLContext() {
 
@@ -404,6 +415,7 @@ class WebGLRenderer {
 			background = new WebGLBackground( _this, cubemaps, cubeuvmaps, state, objects, _alpha, premultipliedAlpha );
 			shadowMap = new WebGLShadowMap( _this, objects, capabilities );
 			uniformsGroups = new WebGLUniformsGroups( _gl, info, capabilities, state );
+			frameUniforms = new WebGLFrameUniforms( _gl, capabilities ); // YEOU
 
 			bufferRenderer = new WebGLBufferRenderer( _gl, extensions, info );
 			indexedBufferRenderer = new WebGLIndexedBufferRenderer( _gl, extensions, info );
@@ -737,6 +749,7 @@ class WebGLRenderer {
 			objects.dispose();
 			bindingStates.dispose();
 			uniformsGroups.dispose();
+			frameUniforms.dispose(); // YEOU
 			programCache.dispose();
 
 			xr.dispose();
@@ -1109,6 +1122,7 @@ class WebGLRenderer {
 			}
 
 			currentRenderState.setupLights();
+			frameUniforms.touch(); // YEOU
 
 			// Only initialize materials in the new scene, not the targetScene.
 
@@ -1276,6 +1290,7 @@ class WebGLRenderer {
 			setVaoPerInstance( _this.yeou.vaoPerInstance ); // YEOU
 			textures.yeouUploadBudget( _this.yeou.textureUploadBudget, performance.now() ); // YEOU
 			textures.yeouClearDeferred(); // YEOU
+			frameUniforms.touch(); // YEOU: light values may have changed since the last render
 
 			// update scene graph
 
@@ -1352,6 +1367,7 @@ class WebGLRenderer {
 			textures.yeouSuspendBudget( true ); // YEOU: shadow maps may be cached by the app, never skip draws there
 			shadowMap.render( shadowsArray, scene, camera );
 			textures.yeouSuspendBudget( false ); // YEOU
+			frameUniforms.touch(); // YEOU: shadow matrices were updated
 
 			if ( _clippingEnabled === true ) clipping.endShadows();
 
@@ -1365,6 +1381,7 @@ class WebGLRenderer {
 			const transmissiveObjects = currentRenderList.transmissive;
 
 			currentRenderState.setupLights();
+			frameUniforms.touch(); // YEOU
 
 			if ( camera.isArrayCamera ) {
 
@@ -1425,6 +1442,7 @@ class WebGLRenderer {
 			bindingStates.resetDefaultState();
 			_currentMaterialId = - 1;
 			_currentCamera = null;
+			frameUniforms.touch(); // YEOU: a parent render resumes with its own lights (shadow matrices may have moved)
 
 			renderStateStack.pop();
 
@@ -1575,6 +1593,7 @@ class WebGLRenderer {
 			const transparentObjects = currentRenderList.transparent;
 
 			currentRenderState.setupLightsView( camera );
+			frameUniforms.touch(); // YEOU
 
 			if ( _clippingEnabled === true ) clipping.setGlobalState( _this.clippingPlanes, camera );
 
@@ -1658,6 +1677,7 @@ class WebGLRenderer {
 			if ( camera.viewport !== undefined ) camera.viewport = undefined;
 
 			currentRenderState.setupLightsView( camera );
+			frameUniforms.touch(); // YEOU
 
 			if ( _clippingEnabled === true ) clipping.setGlobalState( _this.clippingPlanes, camera );
 
@@ -1914,6 +1934,7 @@ class WebGLRenderer {
 			materialProperties.vertexAlphas = parameters.vertexAlphas;
 			materialProperties.vertexTangents = parameters.vertexTangents;
 			materialProperties.toneMapping = parameters.toneMapping;
+			materialProperties.yeouFrameSwitch = parameters.yeouFrameSwitch; // YEOU
 
 		}
 
@@ -2072,6 +2093,10 @@ class WebGLRenderer {
 
 					needsProgramChange = true;
 
+				} else if ( materialProperties.yeouFrameSwitch !== ( _this.yeou.sharedFrameUBO === true ) ) { // YEOU: see this.yeou.sharedFrameUBO
+
+					needsProgramChange = true;
+
 				}
 
 			} else {
@@ -2114,7 +2139,38 @@ class WebGLRenderer {
 
 			}
 
-			if ( refreshProgram || _currentCamera !== camera ) {
+			const yeouFrame = program.yeouFrame; // YEOU: shared frame blocks of this program, null when it has none
+			const yeouCamera = yeouFrame !== null && yeouFrame.camera === true;
+			if ( yeouCamera && ( refreshProgram || _currentCamera !== camera || frameUniforms.cameraBound( camera ) === false ) ) {
+
+				// YEOU: camera values go to the camera's uniform buffer (compared, uploaded only when they changed)
+
+				let projection = camera.projectionMatrix;
+
+				if ( capabilities.reverseDepthBuffer ) {
+
+					_currentProjectionMatrix.copy( camera.projectionMatrix );
+
+					toNormalizedProjectionMatrix( _currentProjectionMatrix );
+					toReversedProjectionMatrix( _currentProjectionMatrix );
+
+					projection = _currentProjectionMatrix;
+
+				}
+
+				frameUniforms.useCamera( camera, projection, _vector3.setFromMatrixPosition( camera.matrixWorld ),
+					capabilities.logarithmicDepthBuffer ? 2.0 / ( Math.log( camera.far + 1.0 ) / Math.LN2 ) : 0 );
+
+				if ( _currentCamera !== camera ) {
+
+					_currentCamera = camera;
+
+					refreshMaterial = true;
+					refreshLights = true;
+
+				}
+
+			} else if ( yeouCamera === false && ( refreshProgram || _currentCamera !== camera ) ) { // YEOU: upstream path
 
 				// common camera uniforms
 
@@ -2177,6 +2233,8 @@ class WebGLRenderer {
 				}
 
 			}
+
+			if ( yeouFrame !== null && yeouFrame.lights === true ) frameUniforms.useLights( lights, yeouFrame.counts ); // YEOU: lights uniform buffer
 
 			if ( refreshMaterial ) textures.yeouClearDeferred(); // YEOU: textures are bound again below, so a deferral is re-decided
 
@@ -2963,6 +3021,7 @@ class WebGLRenderer {
 
 			state.reset();
 			bindingStates.reset();
+			frameUniforms.reset(); // YEOU: the uniform buffer bindings may have been changed by other GL code
 
 		};
 

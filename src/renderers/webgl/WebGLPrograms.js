@@ -5,6 +5,7 @@ import { WebGLShaderCache } from './WebGLShaderCache.js';
 import { ShaderLib } from '../shaders/ShaderLib.js';
 import { UniformsUtils } from '../shaders/UniformsUtils.js';
 import { ColorManagement } from '../../math/ColorManagement.js';
+import { hasOwnCameraUniform } from './WebGLFrameUniforms.js'; // YEOU
 
 function WebGLPrograms( renderer, cubemaps, cubeuvmaps, extensions, capabilities, bindingStates, clipping ) {
 
@@ -361,6 +362,22 @@ function WebGLPrograms( renderer, cubemaps, cubeuvmaps, extensions, capabilities
 
 		};
 
+		// YEOU: shared frame uniform blocks (WebGLRenderer.yeou.sharedFrameUBO, WebGLFrameUniforms). yeouFrameSwitch
+		// records the switch so the renderer can notice a toggle; the camera block is skipped for a ShaderMaterial
+		// that overrides camera uniforms in its own `uniforms`, the lights block is only for materials that need lights.
+		const yeouSwitch = renderer.yeou !== undefined && renderer.yeou.sharedFrameUBO === true;
+		const yeouBlocks = yeouSwitch && material.isRawShaderMaterial !== true;
+
+		parameters.yeouFrameSwitch = yeouSwitch;
+		parameters.yeouCameraUBO = yeouBlocks && ! ( material.isShaderMaterial === true && hasOwnCameraUniform( material.uniforms ) );
+		parameters.yeouLightsUBO = yeouBlocks && ( material.isMeshLambertMaterial === true || material.isMeshToonMaterial === true ||
+			material.isMeshPhongMaterial === true || material.isMeshStandardMaterial === true || material.isShadowMaterial === true ||
+			( material.isShaderMaterial === true && material.lights === true ) );
+		// the materials WebGLRenderer.setProgram uploads isOrthographic for (upstream list); the rest read a constant false
+		parameters.yeouOrthoUniform = material.isMeshPhongMaterial === true || material.isMeshToonMaterial === true ||
+			material.isMeshLambertMaterial === true || material.isMeshBasicMaterial === true ||
+			material.isMeshStandardMaterial === true || material.isShaderMaterial === true;
+
 		// the usage of getChannel() determines the active texture channels for this shader
 
 		parameters.vertexUv1s = _activeChannels.has( 1 );
@@ -404,6 +421,8 @@ function WebGLPrograms( renderer, cubemaps, cubeuvmaps, extensions, capabilities
 			getProgramCacheKeyParameters( array, parameters );
 			getProgramCacheKeyBooleans( array, parameters );
 			array.push( renderer.outputColorSpace );
+
+			if ( parameters.yeouCameraUBO || parameters.yeouLightsUBO ) array.push( 'yeouUBO' + ( parameters.yeouCameraUBO ? ( parameters.yeouOrthoUniform ? 'C' : 'Co' ) : '' ) + ( parameters.yeouLightsUBO ? 'L' : '' ) ); // YEOU
 
 		}
 

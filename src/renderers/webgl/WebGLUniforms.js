@@ -1120,14 +1120,28 @@ function parseUniform( activeInfo, addr, container ) {
 
 class WebGLUniforms {
 
-	constructor( gl, program ) {
+	constructor( gl, program, skipBlocks = null ) {
 
 		this.seq = [];
 		this.map = {};
 
 		const n = gl.getProgramParameter( program, gl.ACTIVE_UNIFORMS );
 
+		// YEOU: members of the renderer's shared frame blocks (WebGLFrameUniforms) are fed by uniform buffers and
+		// have no location; they are left out so nothing walks or "sets" them per program.
+		let blockOf = null;
+
+		if ( skipBlocks !== null && n > 0 ) {
+
+			const all = [];
+			for ( let i = 0; i < n; i ++ ) all.push( i );
+			blockOf = gl.getActiveUniforms( program, all, gl.UNIFORM_BLOCK_INDEX );
+
+		}
+
 		for ( let i = 0; i < n; ++ i ) {
+
+			if ( blockOf !== null && skipBlocks.indexOf( blockOf[ i ] ) !== - 1 ) continue; // YEOU
 
 			const info = gl.getActiveUniform( program, i ),
 				addr = gl.getUniformLocation( program, info.name );

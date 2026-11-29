@@ -4,11 +4,14 @@ import { ShaderChunk } from '../shaders/ShaderChunk.js';
 import { NoToneMapping, AddOperation, MixOperation, MultiplyOperation, CubeRefractionMapping, CubeUVReflectionMapping, CubeReflectionMapping, PCFSoftShadowMap, PCFShadowMap, VSMShadowMap, AgXToneMapping, ACESFilmicToneMapping, NeutralToneMapping, CineonToneMapping, CustomToneMapping, ReinhardToneMapping, LinearToneMapping, GLSL3, LinearSRGBColorSpace, SRGBColorSpace, LinearDisplayP3ColorSpace, DisplayP3ColorSpace, P3Primaries, Rec709Primaries } from '../../constants.js';
 import { ColorManagement } from '../../math/ColorManagement.js';
 import { Vector3 } from '../../math/Vector3.js';
+import { frameBlocks, frameBindings, CAMERA_BLOCK, LIGHTS_BLOCK, STRUCTS, cameraLayout, lightsLayout, structLayout } from './WebGLFrameUniforms.js'; // YEOU: shared frame uniform blocks
 
 // From https://www.khronos.org/registry/webgl/extensions/KHR_parallel_shader_compile/
 const COMPLETION_STATUS_KHR = 0x91B1;
 
 let programIdCount = 0;
+
+const _checkedLayouts = new WeakMap(); // YEOU: gl -> Set of shared block layouts already compared with the driver
 
 function handleSource( string, errorLine ) {
 
@@ -499,6 +502,22 @@ function WebGLProgram( renderer, cacheKey, parameters, bindingStates ) {
 
 	const program = gl.createProgram();
 
+	// YEOU: includes are resolved before the prefixes are built (moved up from below) so the shared frame uniform
+	// blocks can be decided on the final source; see WebGLFrameUniforms.frameBlocks().
+
+	vertexShader = resolveIncludes( vertexShader );
+	vertexShader = replaceLightNums( vertexShader, parameters );
+	vertexShader = replaceClippingPlaneNums( vertexShader, parameters );
+
+	fragmentShader = resolveIncludes( fragmentShader );
+	fragmentShader = replaceLightNums( fragmentShader, parameters );
+	fragmentShader = replaceClippingPlaneNums( fragmentShader, parameters );
+
+	const yeouBlocks = frameBlocks( parameters, vertexShader, fragmentShader ); // YEOU
+	vertexShader = yeouBlocks.vertexShader;
+	fragmentShader = yeouBlocks.fragmentShader;
+	const yeouCam = yeouBlocks.camera;
+
 	let prefixVertex, prefixFragment;
 	let versionString = parameters.glslVersion ? '#version ' + parameters.glslVersion + '\n' : '';
 
@@ -661,11 +680,12 @@ function WebGLProgram( renderer, cacheKey, parameters, bindingStates ) {
 
 			'uniform mat4 modelMatrix;',
 			'uniform mat4 modelViewMatrix;',
-			'uniform mat4 projectionMatrix;',
-			'uniform mat4 viewMatrix;',
+			yeouCam ? '' : 'uniform mat4 projectionMatrix;', // YEOU: in the yeouCamera block
+			yeouCam ? '' : 'uniform mat4 viewMatrix;',
 			'uniform mat3 normalMatrix;',
-			'uniform vec3 cameraPosition;',
-			'uniform bool isOrthographic;',
+			yeouCam ? '' : 'uniform vec3 cameraPosition;',
+			yeouCam ? '' : 'uniform bool isOrthographic;',
+			yeouBlocks.prefix, // YEOU
 
 			'#ifdef USE_INSTANCING',
 
@@ -825,9 +845,10 @@ function WebGLProgram( renderer, cacheKey, parameters, bindingStates ) {
 			parameters.logarithmicDepthBuffer ? '#define USE_LOGDEPTHBUF' : '',
 			parameters.reverseDepthBuffer ? '#define USE_REVERSEDEPTHBUF' : '',
 
-			'uniform mat4 viewMatrix;',
-			'uniform vec3 cameraPosition;',
-			'uniform bool isOrthographic;',
+			yeouCam ? '' : 'uniform mat4 viewMatrix;', // YEOU: in the yeouCamera block
+			yeouCam ? '' : 'uniform vec3 cameraPosition;',
+			yeouCam ? '' : 'uniform bool isOrthographic;',
+			yeouBlocks.prefix, // YEOU
 
 			( parameters.toneMapping !== NoToneMapping ) ? '#define TONE_MAPPING' : '',
 			( parameters.toneMapping !== NoToneMapping ) ? ShaderChunk[ 'tonemapping_pars_fragment' ] : '', // this code is required here because it is used by the toneMapping() function defined below
@@ -847,14 +868,6 @@ function WebGLProgram( renderer, cacheKey, parameters, bindingStates ) {
 		].filter( filterEmptyLine ).join( '\n' );
 
 	}
-
-	vertexShader = resolveIncludes( vertexShader );
-	vertexShader = replaceLightNums( vertexShader, parameters );
-	vertexShader = replaceClippingPlaneNums( vertexShader, parameters );
-
-	fragmentShader = resolveIncludes( fragmentShader );
-	fragmentShader = replaceLightNums( fragmentShader, parameters );
-	fragmentShader = replaceClippingPlaneNums( fragmentShader, parameters );
 
 	vertexShader = unrollLoops( vertexShader );
 	fragmentShader = unrollLoops( fragmentShader );
@@ -1003,8 +1016,133 @@ function WebGLProgram( renderer, cacheKey, parameters, bindingStates ) {
 		gl.deleteShader( glVertexShader );
 		gl.deleteShader( glFragmentShader );
 
-		cachedUniforms = new WebGLUniforms( gl, program );
+		// YEOU: bind the shared frame blocks; their members are left out of the per-program uniform table
+		const skipBlocks = yeouBindBlocks( self );
+
+		cachedUniforms = new WebGLUniforms( gl, program, skipBlocks );
 		cachedAttributes = fetchAttributeLocations( gl, program );
+
+	}
+
+	// YEOU: called once after linking. Sets this.yeouFrame = { camera, lights, counts } for the blocks the linked program
+	// really has (a block whose members are all unused can be dropped by the driver) and returns their block indices.
+	function yeouBindBlocks( self ) {
+
+		self.yeouFrame = null;
+
+		if ( yeouBlocks.camera === false && yeouBlocks.lights === false ) return null;
+		if ( gl.getProgramParameter( program, gl.LINK_STATUS ) === false ) return null;
+
+		const bindings = frameBindings( gl );
+		const indices = [];
+		const frame = { camera: false, lights: false, counts: yeouBlocks.counts };
+
+		if ( yeouBlocks.camera ) {
+
+			const index = gl.getUniformBlockIndex( program, CAMERA_BLOCK );
+
+			if ( index !== gl.INVALID_INDEX ) {
+
+				gl.uniformBlockBinding( program, index, bindings.camera );
+				yeouCheckLayout( index, CAMERA_BLOCK, cameraLayout( parameters.logarithmicDepthBuffer === true ) );
+				indices.push( index );
+				frame.camera = true;
+
+			}
+
+		}
+
+		if ( yeouBlocks.lights ) {
+
+			const index = gl.getUniformBlockIndex( program, LIGHTS_BLOCK );
+
+			if ( index !== gl.INVALID_INDEX ) {
+
+				gl.uniformBlockBinding( program, index, bindings.lights );
+				yeouCheckLayout( index, LIGHTS_BLOCK, lightsLayout( yeouBlocks.counts ) );
+				indices.push( index );
+				frame.lights = true;
+
+			}
+
+		}
+
+		if ( frame.camera || frame.lights ) self.yeouFrame = frame;
+
+		return indices.length > 0 ? indices : null;
+
+	}
+
+	// YEOU: compares the driver's std140 offsets with the layout the renderer writes, once per block layout and
+	// context. A mismatch would show as wrong lighting, so it is reported loudly.
+	function yeouCheckLayout( blockIndex, blockName, layout ) {
+
+		let checked = _checkedLayouts.get( gl );
+		if ( checked === undefined ) _checkedLayouts.set( gl, checked = new Set() );
+
+		const key = blockName + ':' + ( layout.sig || layout.size );
+		if ( checked.has( key ) ) return;
+		checked.add( key );
+
+		const size = gl.getActiveUniformBlockParameter( program, blockIndex, gl.UNIFORM_BLOCK_DATA_SIZE );
+		const names = [], expected = [];
+
+		for ( const m of layout.members ) {
+
+			const struct = STRUCTS[ m.type ] !== undefined ? structLayout( m.type ) : null;
+
+			if ( struct === null ) {
+
+				names.push( m.count > 0 ? m.name + '[0]' : m.name );
+				expected.push( m.offset );
+
+				if ( m.count > 1 ) {
+
+					names.push( m.name + '[1]' );
+					expected.push( m.offset + m.stride );
+
+				}
+
+			} else {
+
+				for ( const member in struct.offsets ) {
+
+					for ( let e = 0; e < Math.min( m.count, 2 ); e ++ ) {
+
+						names.push( m.name + '[' + e + '].' + member );
+						expected.push( m.offset + e * m.stride + struct.offsets[ member ] );
+
+					}
+
+				}
+
+			}
+
+		}
+
+		const uniformIndices = gl.getUniformIndices( program, names );
+		const found = [];
+
+		for ( let i = 0; i < uniformIndices.length; i ++ ) {
+
+			if ( uniformIndices[ i ] !== gl.INVALID_INDEX ) found.push( i );
+
+		}
+
+		const offsets = found.length > 0 ? gl.getActiveUniforms( program, found.map( ( i ) => uniformIndices[ i ] ), gl.UNIFORM_OFFSET ) : [];
+		let ok = size <= layout.size;
+
+		for ( let i = 0; i < found.length; i ++ ) {
+
+			if ( offsets[ i ] !== expected[ found[ i ] ] ) ok = false;
+
+		}
+
+		if ( ok === false ) {
+
+			console.error( 'THREE.WebGLProgram: shared uniform block layout mismatch', blockName, layout, { size: size, names: found.map( ( i ) => names[ i ] ), offsets: offsets } );
+
+		}
 
 	}
 
@@ -1078,6 +1216,7 @@ function WebGLProgram( renderer, cacheKey, parameters, bindingStates ) {
 	this.cacheKey = cacheKey;
 	this.usedTimes = 1;
 	this.program = program;
+	this.yeouFrame = null; // YEOU: set after linking, see yeouBindBlocks()
 	this.vertexShader = glVertexShader;
 	this.fragmentShader = glFragmentShader;
 

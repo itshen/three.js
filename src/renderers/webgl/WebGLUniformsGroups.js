@@ -69,7 +69,7 @@ function WebGLUniformsGroups( gl, info, capabilities, state ) {
 
 	function allocateBindingPointIndex() {
 
-		for ( let i = 0; i < maxBindingPoints; i ++ ) {
+		for ( let i = 0; i < maxBindingPoints - 2; i ++ ) { // YEOU: the top two belong to the shared frame blocks (WebGLFrameUniforms)
 
 			if ( allocatedBindingPoints.indexOf( i ) === - 1 ) {
 

@@ -248,6 +248,7 @@ import './src/renderers/webgl/WebGLBufferRenderer.tests.js';
 import './src/renderers/webgl/WebGLCapabilities.tests.js';
 import './src/renderers/webgl/WebGLClipping.tests.js';
 import './src/renderers/webgl/WebGLExtensions.tests.js';
+import './src/renderers/webgl/WebGLFrameUniforms.tests.js'; // YEOU: shared frame uniform blocks
 import './src/renderers/webgl/WebGLGeometries.tests.js';
 import './src/renderers/webgl/WebGLIndexedBufferRenderer.tests.js';
 import './src/renderers/webgl/WebGLLights.tests.js';
