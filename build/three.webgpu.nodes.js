@@ -14898,6 +14898,14 @@ class InstancedMesh extends Mesh {
 		this.boundingBox = null;
 		this.boundingSphere = null;
 
+		// YEOU: per-instance frustum culling of camera draws (WebGLRenderer yeou.instanceCull).
+		// null: cull when frustumCulled is true. true: cull even with frustumCulled false (the instance matrices are the
+		// real placement, e.g. instances moved every frame). false: never cull this mesh per instance.
+		this.instanceCull = null;
+		// YEOU: extra world-space margin (in scene units) added to every instance sphere, for shader displacement larger
+		// than the renderer's default margin.
+		this.instanceCullPad = 0;
+
 		for ( let i = 0; i < count; i ++ ) {
 
 			this.setMatrixAt( i, _identity );
@@ -14978,6 +14986,9 @@ class InstancedMesh extends Mesh {
 		if ( source.instanceColor !== null ) this.instanceColor = source.instanceColor.clone();
 
 		this.count = source.count;
+
+		this.instanceCull = source.instanceCull; // YEOU
+		this.instanceCullPad = source.instanceCullPad; // YEOU
 
 		if ( source.boundingBox !== null ) this.boundingBox = source.boundingBox.clone();
 		if ( source.boundingSphere !== null ) this.boundingSphere = source.boundingSphere.clone();
