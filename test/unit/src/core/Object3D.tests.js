@@ -209,6 +209,129 @@ export default QUnit.module( 'Core', () => {
 
 		} );
 
+		QUnit.test( 'updateMatrixWorld incremental (YEOU)', ( assert ) => {
+
+			assert.strictEqual( Object3D.INCREMENTAL_MATRIX, true, 'on by default' );
+
+			let seed = 12345;
+			const rnd = () => ( seed = ( seed * 1103515245 + 12345 ) % 2147483648 ) / 2147483648;
+
+			const root = new Object3D();
+			const nodes = [ root ];
+
+			for ( let i = 0; i < 40; i ++ ) {
+
+				const o = new Object3D();
+				o.position.set( rnd() * 10 - 5, rnd() * 10 - 5, rnd() * 10 - 5 );
+				o.rotation.set( rnd() * 3, rnd() * 3, rnd() * 3 );
+				o.scale.setScalar( 0.5 + rnd() );
+				if ( i % 7 === 3 ) {
+
+					o.matrixAutoUpdate = false;
+					o.updateMatrix();
+
+				}
+
+				if ( i % 11 === 5 ) o.matrixWorldAutoUpdate = false;
+				nodes[ Math.floor( rnd() * nodes.length ) ].add( o );
+				nodes.push( o );
+
+			}
+
+			const pick = () => nodes[ 1 + Math.floor( rnd() * ( nodes.length - 1 ) ) ];
+			let allEqual = true;
+
+			for ( let frame = 0; frame < 60; frame ++ ) {
+
+				const n = Math.floor( rnd() * 5 );
+
+				for ( let k = 0; k < n; k ++ ) {
+
+					const o = pick();
+					const kind = Math.floor( rnd() * 7 );
+
+					if ( kind === 0 ) o.position.x += rnd() - 0.5;
+					else if ( kind === 1 ) o.rotation.y += rnd();
+					else if ( kind === 2 ) o.scale.z = 0.5 + rnd();
+					else if ( kind === 3 && o.matrixAutoUpdate === false ) o.matrix.makeTranslation( rnd(), rnd(), rnd() ); // no flag
+					else if ( kind === 4 ) o.matrixWorld.makeRotationX( rnd() ); // overwritten from outside
+					else if ( kind === 5 ) o.getWorldPosition( new Vector3() ); // leaves matrixWorldNeedsUpdate on ancestors
+					else if ( kind === 6 ) {
+
+						const p = nodes[ Math.floor( rnd() * nodes.length ) ];
+						let up = p, cyc = false;
+						while ( up !== null ) {
+
+							if ( up === o ) cyc = true;
+							up = up.parent;
+
+						}
+
+						if ( cyc === false ) p.add( o );
+
+					}
+
+				}
+
+				Object3D.INCREMENTAL_MATRIX = true;
+				root.updateMatrixWorld();
+				const got = nodes.map( ( o ) => o.matrixWorld.elements.slice() );
+
+				Object3D.INCREMENTAL_MATRIX = false;
+				root.updateMatrixWorld( true );
+
+				for ( let i = 0; i < nodes.length; i ++ ) {
+
+					const want = nodes[ i ].matrixWorld.elements;
+					for ( let j = 0; j < 16; j ++ ) if ( got[ i ][ j ] !== want[ j ] ) allEqual = false;
+
+				}
+
+			}
+
+			Object3D.INCREMENTAL_MATRIX = true;
+			assert.ok( allEqual, 'every world matrix equals a forced stock update, bit for bit, over 60 frames of edits' );
+
+			// unchanged inputs: no local matrix is recomposed
+			let composed = 0;
+			const parent = new Object3D(), child = new Object3D(), grandchild = new Object3D();
+			parent.add( child );
+			child.add( grandchild );
+			for ( const o of [ parent, child, grandchild ] ) {
+
+				o.updateMatrix = function () {
+
+					composed ++;
+					Object3D.prototype.updateMatrix.call( this );
+
+				};
+
+			}
+
+			parent.updateMatrixWorld();
+			assert.strictEqual( composed, 3, 'first call composes every object' );
+
+			composed = 0;
+			parent.updateMatrixWorld();
+			assert.strictEqual( composed, 0, 'second call with nothing changed composes nothing' );
+
+			composed = 0;
+			parent.position.x = 2;
+			parent.updateMatrixWorld();
+			assert.strictEqual( composed, 1, 'moving the parent recomposes only the parent' );
+			assert.strictEqual( grandchild.matrixWorld.elements[ 12 ], 2, 'and still carries the move down to the grandchild' );
+
+			composed = 0;
+			Object3D.INCREMENTAL_MATRIX = false;
+			parent.updateMatrixWorld();
+			assert.strictEqual( composed, 3, 'switched off: stock behaviour recomposes every object' );
+			Object3D.INCREMENTAL_MATRIX = true;
+
+			const copy = parent.clone();
+			assert.strictEqual( copy._yeouMx, null, 'clone() starts without a memo' );
+
+		} );
+
 		QUnit.todo( 'castShadow', ( assert ) => {
 
 			assert.ok( false, 'everything\'s gonna be alright' );

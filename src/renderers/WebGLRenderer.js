@@ -22,6 +22,7 @@ import {
 	LinearDisplayP3ColorSpace
 } from '../constants.js';
 import { Color } from '../math/Color.js';
+import { Object3D } from '../core/Object3D.js';
 import { Frustum } from '../math/Frustum.js';
 import { Matrix4 } from '../math/Matrix4.js';
 import { Vector3 } from '../math/Vector3.js';
@@ -162,7 +163,24 @@ class WebGLRenderer {
 			 * onBeforeRender / onAfterRender still run.
 			 * @type {boolean}
 			 */
-			skipEmptyDraws: true
+			skipEmptyDraws: true,
+
+			/**
+			 * Incremental Object3D.updateMatrixWorld: recompose and re-multiply only objects whose inputs changed, with
+			 * results equal to upstream. This mirrors the global Object3D.INCREMENTAL_MATRIX, so it affects every
+			 * renderer and every direct updateMatrixWorld call on the page.
+			 * @type {boolean}
+			 */
+			get incrementalMatrix() {
+
+				return Object3D.INCREMENTAL_MATRIX;
+
+			},
+			set incrementalMatrix( value ) {
+
+				Object3D.INCREMENTAL_MATRIX = value === true;
+
+			}
 
 		};
 
