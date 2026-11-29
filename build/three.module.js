@@ -7299,6 +7299,9 @@ class Object3D extends EventDispatcher {
 		// found to be outside the view or occluded: their shadows stay without a shadow-map redraw.
 		this.viewCulled = false;
 
+		// YEOU: memo for the incremental updateMatrixWorld (Object3D.INCREMENTAL_MATRIX). Created on first use; never copied.
+		this._yeouMx = null;
+
 		this.castShadow = false;
 		this.receiveShadow = false;
 
@@ -7776,6 +7779,13 @@ class Object3D extends EventDispatcher {
 
 	updateMatrixWorld( force ) {
 
+		if ( Object3D.INCREMENTAL_MATRIX === true ) {
+
+			this._updateMatrixWorldIncremental( force );
+			return;
+
+		}
+
 		if ( this.matrixAutoUpdate ) this.updateMatrix();
 
 		if ( this.matrixWorldNeedsUpdate || force ) {
@@ -7809,6 +7819,149 @@ class Object3D extends EventDispatcher {
 			const child = children[ i ];
 
 			child.updateMatrixWorld( force );
+
+		}
+
+	}
+
+	// YEOU: same result as the stock updateMatrixWorld above, bit for bit, but skips work whose inputs did not change.
+	// Stock three rebuilds the local matrix of every matrixAutoUpdate object on every call, which sets
+	// matrixWorldNeedsUpdate and then re-multiplies the whole subtree below it, so a scene of thousands of mostly static
+	// objects is fully recomputed each frame. Here each object remembers the local inputs it last used (position,
+	// quaternion, scale, or the 16 local matrix elements when matrixAutoUpdate is off) and the world matrix it last left:
+	// - the local matrix is recomposed only when those inputs changed, the world matrix was changed from outside, or
+	//   matrixWorldNeedsUpdate is set (updateWorldMatrix / getWorldPosition on an ancestor leave that flag behind);
+	// - the world matrix is re-multiplied only when the local matrix or the parent's world matrix value changed;
+	// - children are forced only when this world matrix value actually changed.
+	// Objects whose matrix is set by hand with matrixAutoUpdate off still work without the flag (the 16 elements are
+	// compared), which is how stock three behaves because the scene root forces every frame. Subclasses that override
+	// updateMatrixWorld and call super (Camera, SkinnedMesh) get this automatically.
+	_updateMatrixWorldIncremental( force ) {
+
+		let st = this._yeouMx;
+		const parent = this.parent;
+		const auto = this.matrixAutoUpdate;
+		let fresh = false;
+
+		if ( st === null ) {
+
+			st = this._yeouMx = new MatrixMemo();
+			fresh = true;
+
+		} else if ( st.parent !== parent || st.auto !== auto ) {
+
+			fresh = true;
+
+		}
+
+		if ( fresh ) {
+
+			st.parent = parent;
+			st.auto = auto;
+
+		}
+
+		const t = st.local;
+		const mw = st.world;
+		const w = this.matrixWorld.elements;
+		let worldChanged = fresh;
+
+		if ( worldChanged === false ) {
+
+			for ( let i = 0; i < 16; i ++ ) {
+
+				if ( w[ i ] !== mw[ i ] ) {
+
+					worldChanged = true;
+					break;
+
+				}
+
+			}
+
+		}
+
+		let localChanged = fresh;
+		const flag = this.matrixWorldNeedsUpdate;
+
+		if ( auto ) {
+
+			const p = this.position, q = this.quaternion, s = this.scale;
+
+			if ( localChanged === false ) {
+
+				localChanged = t[ 0 ] !== p.x || t[ 1 ] !== p.y || t[ 2 ] !== p.z ||
+					t[ 3 ] !== q._x || t[ 4 ] !== q._y || t[ 5 ] !== q._z || t[ 6 ] !== q._w ||
+					t[ 7 ] !== s.x || t[ 8 ] !== s.y || t[ 9 ] !== s.z;
+
+			}
+
+			if ( localChanged || worldChanged || flag ) {
+
+				t[ 0 ] = p.x; t[ 1 ] = p.y; t[ 2 ] = p.z;
+				t[ 3 ] = q._x; t[ 4 ] = q._y; t[ 5 ] = q._z; t[ 6 ] = q._w;
+				t[ 7 ] = s.x; t[ 8 ] = s.y; t[ 9 ] = s.z;
+				this.updateMatrix();
+
+			}
+
+		} else {
+
+			const e = this.matrix.elements;
+
+			for ( let i = 0; i < 16; i ++ ) {
+
+				if ( t[ i ] !== e[ i ] ) {
+
+					t[ i ] = e[ i ];
+					localChanged = true;
+
+				}
+
+			}
+
+			if ( flag ) localChanged = true;
+
+		}
+
+		let down = false;
+
+		if ( force || localChanged || worldChanged ) {
+
+			if ( this.matrixWorldAutoUpdate === true ) {
+
+				if ( parent === null ) {
+
+					this.matrixWorld.copy( this.matrix );
+
+				} else {
+
+					this.matrixWorld.multiplyMatrices( parent.matrixWorld, this.matrix );
+
+				}
+
+			}
+
+			for ( let i = 0; i < 16; i ++ ) {
+
+				if ( mw[ i ] !== w[ i ] ) {
+
+					mw[ i ] = w[ i ];
+					down = true;
+
+				}
+
+			}
+
+		}
+
+		this.matrixWorldNeedsUpdate = false;
+
+		const children = this.children;
+
+		for ( let i = 0, l = children.length; i < l; i ++ ) {
+
+			children[ i ].updateMatrixWorld( down );
 
 		}
 
@@ -8212,6 +8365,23 @@ class Object3D extends EventDispatcher {
 Object3D.DEFAULT_UP = /*@__PURE__*/ new Vector3( 0, 1, 0 );
 Object3D.DEFAULT_MATRIX_AUTO_UPDATE = true;
 Object3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE = true;
+// YEOU: incremental updateMatrixWorld (see _updateMatrixWorldIncremental). Global switch, also exposed as
+// renderer.yeou.incrementalMatrix for A/B runs. Turning it off falls back to the stock code path.
+Object3D.INCREMENTAL_MATRIX = true;
+
+// YEOU: per-object memo for the incremental updateMatrixWorld.
+class MatrixMemo {
+
+	constructor() {
+
+		this.parent = null;
+		this.auto = true;
+		this.local = new Float64Array( 16 );
+		this.world = new Float64Array( 16 );
+
+	}
+
+}
 
 const _v0$2 = /*@__PURE__*/ new Vector3();
 const _v1$3 = /*@__PURE__*/ new Vector3();
@@ -30895,7 +31065,24 @@ class WebGLRenderer {
 			 * onBeforeRender / onAfterRender still run.
 			 * @type {boolean}
 			 */
-			skipEmptyDraws: true
+			skipEmptyDraws: true,
+
+			/**
+			 * Incremental Object3D.updateMatrixWorld: recompose and re-multiply only objects whose inputs changed, with
+			 * results equal to upstream. This mirrors the global Object3D.INCREMENTAL_MATRIX, so it affects every
+			 * renderer and every direct updateMatrixWorld call on the page.
+			 * @type {boolean}
+			 */
+			get incrementalMatrix() {
+
+				return Object3D.INCREMENTAL_MATRIX;
+
+			},
+			set incrementalMatrix( value ) {
+
+				Object3D.INCREMENTAL_MATRIX = value === true;
+
+			}
 
 		};
 
