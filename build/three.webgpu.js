@@ -9335,6 +9335,9 @@ class Material extends EventDispatcher {
 		this.dithering = false;
 
 		this.alphaToCoverage = false;
+		// YEOU: null samples map / emissiveMap as upstream. A number turns on a mip LOD bias for those lookups:
+		// this value plus WebGLRenderer.yeou.textureLodBias (negative = sharper). Switching null <-> number recompiles.
+		this.yeouLodBias = null;
 		this.premultipliedAlpha = false;
 		this.forceSinglePass = false;
 
@@ -9763,6 +9766,7 @@ class Material extends EventDispatcher {
 		this.alphaTest = source.alphaTest;
 		this.alphaHash = source.alphaHash;
 		this.alphaToCoverage = source.alphaToCoverage;
+		this.yeouLodBias = source.yeouLodBias; // YEOU
 		this.premultipliedAlpha = source.premultipliedAlpha;
 		this.forceSinglePass = source.forceSinglePass;
 

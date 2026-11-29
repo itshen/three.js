@@ -9398,6 +9398,9 @@ class Material extends EventDispatcher {
 		this.dithering = false;
 
 		this.alphaToCoverage = false;
+		// YEOU: null samples map / emissiveMap as upstream. A number turns on a mip LOD bias for those lookups:
+		// this value plus WebGLRenderer.yeou.textureLodBias (negative = sharper). Switching null <-> number recompiles.
+		this.yeouLodBias = null;
 		this.premultipliedAlpha = false;
 		this.forceSinglePass = false;
 
@@ -9826,6 +9829,7 @@ class Material extends EventDispatcher {
 		this.alphaTest = source.alphaTest;
 		this.alphaHash = source.alphaHash;
 		this.alphaToCoverage = source.alphaToCoverage;
+		this.yeouLodBias = source.yeouLodBias; // YEOU
 		this.premultipliedAlpha = source.premultipliedAlpha;
 		this.forceSinglePass = source.forceSinglePass;
 
@@ -14115,7 +14119,7 @@ var displacementmap_pars_vertex = "#ifdef USE_DISPLACEMENTMAP\n\tuniform sampler
 
 var displacementmap_vertex = "#ifdef USE_DISPLACEMENTMAP\n\ttransformed += normalize( objectNormal ) * ( texture2D( displacementMap, vDisplacementMapUv ).x * displacementScale + displacementBias );\n#endif";
 
-var emissivemap_fragment = "#ifdef USE_EMISSIVEMAP\n\tvec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );\n\ttotalEmissiveRadiance *= emissiveColor.rgb;\n#endif";
+var emissivemap_fragment = "#ifdef USE_EMISSIVEMAP\n\t#ifdef YEOU_LOD_BIAS\n\t\tvec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv, yeouLodBias );\n\t#else\n\t\tvec4 emissiveColor = texture2D( emissiveMap, vEmissiveMapUv );\n\t#endif\n\ttotalEmissiveRadiance *= emissiveColor.rgb;\n#endif";
 
 var emissivemap_pars_fragment = "#ifdef USE_EMISSIVEMAP\n\tuniform sampler2D emissiveMap;\n#endif";
 
@@ -14179,7 +14183,7 @@ var logdepthbuf_pars_vertex = "#ifdef USE_LOGDEPTHBUF\n\tvarying float vFragDept
 
 var logdepthbuf_vertex = "#ifdef USE_LOGDEPTHBUF\n\tvFragDepth = 1.0 + gl_Position.w;\n\tvIsPerspective = float( isPerspectiveMatrix( projectionMatrix ) );\n#endif";
 
-var map_fragment = "#ifdef USE_MAP\n\tvec4 sampledDiffuseColor = texture2D( map, vMapUv );\n\t#ifdef DECODE_VIDEO_TEXTURE\n\t\tsampledDiffuseColor = vec4( mix( pow( sampledDiffuseColor.rgb * 0.9478672986 + vec3( 0.0521327014 ), vec3( 2.4 ) ), sampledDiffuseColor.rgb * 0.0773993808, vec3( lessThanEqual( sampledDiffuseColor.rgb, vec3( 0.04045 ) ) ) ), sampledDiffuseColor.w );\n\t\n\t#endif\n\tdiffuseColor *= sampledDiffuseColor;\n#endif";
+var map_fragment = "#ifdef USE_MAP\n\t#ifdef YEOU_LOD_BIAS\n\t\tvec4 sampledDiffuseColor = texture2D( map, vMapUv, yeouLodBias );\n\t#else\n\t\tvec4 sampledDiffuseColor = texture2D( map, vMapUv );\n\t#endif\n\t#ifdef DECODE_VIDEO_TEXTURE\n\t\tsampledDiffuseColor = vec4( mix( pow( sampledDiffuseColor.rgb * 0.9478672986 + vec3( 0.0521327014 ), vec3( 2.4 ) ), sampledDiffuseColor.rgb * 0.0773993808, vec3( lessThanEqual( sampledDiffuseColor.rgb, vec3( 0.04045 ) ) ) ), sampledDiffuseColor.w );\n\t\n\t#endif\n\tdiffuseColor *= sampledDiffuseColor;\n#endif";
 
 var map_pars_fragment = "#ifdef USE_MAP\n\tuniform sampler2D map;\n#endif";
 
@@ -20988,6 +20992,7 @@ function WebGLProgram( renderer, cacheKey, parameters, bindingStates ) {
 			parameters.useFog && parameters.fogExp2 ? '#define FOG_EXP2' : '',
 
 			parameters.alphaToCoverage ? '#define ALPHA_TO_COVERAGE' : '',
+			parameters.yeouLodBias ? '#define YEOU_LOD_BIAS\nuniform float yeouLodBias;' : '', // YEOU: see Material.yeouLodBias
 			parameters.map ? '#define USE_MAP' : '',
 			parameters.matcap ? '#define USE_MATCAP' : '',
 			parameters.envMap ? '#define USE_ENVMAP' : '',
@@ -21644,6 +21649,7 @@ function WebGLPrograms( renderer, cubemaps, cubeuvmaps, extensions, capabilities
 			supportsVertexTextures: SUPPORTS_VERTEX_TEXTURES,
 			outputColorSpace: ( currentRenderTarget === null ) ? renderer.outputColorSpace : ( currentRenderTarget.isXRRenderTarget === true ? currentRenderTarget.texture.colorSpace : LinearSRGBColorSpace ),
 			alphaToCoverage: !! material.alphaToCoverage,
+			yeouLodBias: material.yeouLodBias !== null && material.yeouLodBias !== undefined, // YEOU: see Material.yeouLodBias
 
 			map: HAS_MAP,
 			matcap: HAS_MATCAP,
@@ -21906,6 +21912,7 @@ function WebGLPrograms( renderer, cubemaps, cubeuvmaps, extensions, capabilities
 		array.push( parameters.numClippingPlanes );
 		array.push( parameters.numClipIntersection );
 		array.push( parameters.depthPacking );
+		array.push( parameters.yeouLodBias ? 1 : 0 ); // YEOU
 
 	}
 
@@ -31700,6 +31707,15 @@ class WebGLRenderer {
 			skipEmptyDraws: true,
 
 			/**
+			 * Mip LOD bias added to the map and emissiveMap lookups of every material that opts in with
+			 * Material.yeouLodBias (a number). Materials left at null sample exactly as upstream. Typical use: a small
+			 * negative value while a temporal resolve (TAA) is on, so fine grids such as window panes stay legible at a
+			 * distance; under temporal upscaling also add log2( internal / output resolution ). Changing it never recompiles.
+			 * @type {number}
+			 */
+			textureLodBias: 0,
+
+			/**
 			 * Per-instance frustum culling of InstancedMesh camera draws (WebGLInstanceCull): only the instances whose
 			 * sphere touches the camera frustum are drawn, from a compacted copy of their per-instance data. Shadow maps
 			 * draw every instance and the mesh's own attributes are never written. See InstancedMesh.instanceCull.
@@ -33825,6 +33841,13 @@ class WebGLRenderer {
 			if ( material.isSpriteMaterial ) {
 
 				p_uniforms.setValue( _gl, 'center', object.center );
+
+			}
+
+			// YEOU: see this.yeou.textureLodBias. The setter caches the last value, so this is a no-op unless it changed
+			if ( material.yeouLodBias !== null && material.yeouLodBias !== undefined ) {
+
+				p_uniforms.setValue( _gl, 'yeouLodBias', material.yeouLodBias + _this.yeou.textureLodBias );
 
 			}
 
