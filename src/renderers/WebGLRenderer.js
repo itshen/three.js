@@ -31,6 +31,7 @@ import { WebGLAnimation } from './webgl/WebGLAnimation.js';
 import { WebGLAttributes } from './webgl/WebGLAttributes.js';
 import { WebGLBackground } from './webgl/WebGLBackground.js';
 import { WebGLBindingStates, setVaoPerInstance } from './webgl/WebGLBindingStates.js';
+import { WebGLInstanceCull } from './webgl/WebGLInstanceCull.js';
 import { WebGLBufferRenderer } from './webgl/WebGLBufferRenderer.js';
 import { WebGLCapabilities } from './webgl/WebGLCapabilities.js';
 import { WebGLClipping } from './webgl/WebGLClipping.js';
@@ -164,6 +165,28 @@ class WebGLRenderer {
 			 * @type {boolean}
 			 */
 			skipEmptyDraws: true,
+
+			/**
+			 * Per-instance frustum culling of InstancedMesh camera draws (WebGLInstanceCull): only the instances whose
+			 * sphere touches the camera frustum are drawn, from a compacted copy of their per-instance data. Shadow maps
+			 * draw every instance and the mesh's own attributes are never written. See InstancedMesh.instanceCull.
+			 * @type {boolean}
+			 */
+			instanceCull: true,
+
+			/**
+			 * Meshes with fewer instances than this draw as upstream.
+			 * @type {number}
+			 */
+			instanceCullMin: 4,
+
+			/**
+			 * Instance sphere radius is scaled by ( 1 + instanceCullMargin ) and grown by instanceCullPadding (scene units)
+			 * plus InstancedMesh.instanceCullPad, so vertex displacement inside that margin never pops at the screen edge.
+			 * @type {number}
+			 */
+			instanceCullMargin: 0.1,
+			instanceCullPadding: 0.3,
 
 			/**
 			 * Incremental Object3D.updateMatrixWorld: recompose and re-multiply only objects whose inputs changed, with
@@ -347,7 +370,7 @@ class WebGLRenderer {
 
 		let background, morphtargets, bufferRenderer, indexedBufferRenderer;
 
-		let utils, bindingStates, uniformsGroups;
+		let utils, bindingStates, uniformsGroups, instanceCull;
 
 		function initGLContext() {
 
@@ -369,6 +392,7 @@ class WebGLRenderer {
 			cubeuvmaps = new WebGLCubeUVMaps( _this );
 			attributes = new WebGLAttributes( _gl );
 			bindingStates = new WebGLBindingStates( _gl, attributes );
+			instanceCull = new WebGLInstanceCull( _gl, attributes, bindingStates, properties ); // YEOU: see this.yeou.instanceCull
 			geometries = new WebGLGeometries( _gl, attributes, info, bindingStates );
 			objects = new WebGLObjects( _gl, geometries, attributes, info );
 			morphtargets = new WebGLMorphtargets( _gl, capabilities, textures );
@@ -811,15 +835,30 @@ class WebGLRenderer {
 
 		this.renderBufferDirect = function ( camera, scene, geometry, material, object, group ) {
 
+			// YEOU: shadow maps and the shadow cache draw with a null scene; those draws are never instance-culled
+			const yeouCameraDraw = scene !== null;
+
 			if ( scene === null ) scene = _emptyScene; // renderBufferDirect second parameter used to be fog (could be null)
 
 			if ( _this.yeou.skipEmptyDraws === true && ( ( object.isInstancedMesh === true && object.count === 0 ) || ( geometry.isInstancedBufferGeometry === true && geometry.instanceCount === 0 ) ) ) return; // YEOU: see this.yeou
 
 			if ( _this.drawFilter !== null && _this.drawFilter( camera, scene, geometry, material, object, group ) === false ) return; // YEOU: see this.drawFilter
 
+			// YEOU: see this.yeou.instanceCull
+			let yeouInst = null;
+
+			if ( yeouCameraDraw === true && object.isInstancedMesh === true && _this.yeou.instanceCull === true ) {
+
+				yeouInst = instanceCull.view( object, geometry, material, camera, _this.yeou );
+				if ( yeouInst !== null && yeouInst.count === 0 ) return;
+
+			}
+
 			const frontFaceCW = ( object.isMesh && object.matrixWorld.determinant() < 0 );
 
 			const program = setProgram( camera, scene, geometry, material, object );
+
+			if ( yeouInst !== null && instanceCull.usesInstanceID( program ) ) yeouInst = null; // YEOU: program changed this draw
 
 			if ( textures.yeouDeferred() ) return; // YEOU: a texture of this draw waits for a later frame's upload budget
 
@@ -873,7 +912,22 @@ class WebGLRenderer {
 
 			//
 
-			bindingStates.setup( object, material, program, geometry, index );
+			if ( yeouInst !== null ) {
+
+				// YEOU: bind the compacted instance data in place of the mesh's own for this draw only
+				const instanceMatrix = object.instanceMatrix;
+				const instanceColor = object.instanceColor;
+				object.instanceMatrix = yeouInst.matrix;
+				if ( instanceColor !== null ) object.instanceColor = yeouInst.color;
+				bindingStates.setup( object, material, program, yeouInst.geometry !== null ? yeouInst.geometry : geometry, index );
+				object.instanceMatrix = instanceMatrix;
+				object.instanceColor = instanceColor;
+
+			} else {
+
+				bindingStates.setup( object, material, program, geometry, index );
+
+			}
 
 			let attribute;
 			let renderer = bufferRenderer;
@@ -966,7 +1020,7 @@ class WebGLRenderer {
 
 			} else if ( object.isInstancedMesh ) {
 
-				renderer.renderInstances( drawStart, drawCount, object.count );
+				renderer.renderInstances( drawStart, drawCount, yeouInst !== null ? yeouInst.count : object.count ); // YEOU: see this.yeou.instanceCull
 
 			} else if ( geometry.isInstancedBufferGeometry ) {
 
