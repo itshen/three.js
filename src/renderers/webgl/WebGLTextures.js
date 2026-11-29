@@ -554,6 +554,29 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 	}
 
+	// YEOU: when the depth attachment of a framebuffer is replaced by a depth-only buffer, whatever was on
+	// STENCIL_ATTACHMENT stays there, typically the DepthStencilFormat texture attached until now through
+	// DEPTH_STENCIL_ATTACHMENT. WebGL2 then reports the framebuffer unsupported ("Depth and stencil attachments are
+	// not the same") and every clear and draw into it fails. setRenderTarget re-attaches renderTarget.depthTexture
+	// when it changes, so swapping it between DepthStencilFormat and DepthFormat hits this. Detaching the stencil
+	// point after each depth-only attach fixes it; DEPTH_STENCIL_ATTACHMENT already replaces both points. A new
+	// framebuffer has nothing on the stencil point, so render targets that never swap are unaffected.
+	// See WebGLRenderer.yeou.depthAttachmentSwap.
+
+	let _depthSwap = true;
+
+	function yeouDepthSwap( enabled ) {
+
+		_depthSwap = enabled === true;
+
+	}
+
+	function detachStaleStencil() {
+
+		if ( _depthSwap ) _gl.framebufferTexture2D( _gl.FRAMEBUFFER, _gl.STENCIL_ATTACHMENT, _gl.TEXTURE_2D, null, 0 );
+
+	}
+
 	function firstUploadAllowed( textureProperties ) {
 
 		if ( _uploadBudget <= 0 || _uploadSuspended || textureProperties.__version !== undefined ) return true;
@@ -1638,6 +1661,8 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 			}
 
+			detachStaleStencil(); // YEOU: a DepthStencilFormat texture attached before must not stay on the stencil point
+
 		} else if ( renderTarget.depthTexture.format === DepthStencilFormat ) {
 
 			if ( useMultisampledRTT( renderTarget ) ) {
@@ -1726,6 +1751,8 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 
 					}
 
+					if ( ! renderTarget.stencilBuffer ) detachStaleStencil(); // YEOU: see detachStaleStencil
+
 				}
 
 			} else {
@@ -1746,6 +1773,8 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 					_gl.framebufferRenderbuffer( _gl.FRAMEBUFFER, glAttachmentType, _gl.RENDERBUFFER, renderbuffer );
 
 				}
+
+				if ( ! renderTarget.stencilBuffer ) detachStaleStencil(); // YEOU: see detachStaleStencil
 
 			}
 
@@ -2248,6 +2277,7 @@ function WebGLTextures( _gl, extensions, state, properties, capabilities, utils,
 	this.yeouClearDeferred = yeouClearDeferred;
 	this.yeouDeferred = yeouDeferred;
 	this.yeouSuspendBudget = yeouSuspendBudget;
+	this.yeouDepthSwap = yeouDepthSwap; // YEOU: depth attachment swap
 	this.rebindTextures = rebindTextures;
 	this.setupRenderTarget = setupRenderTarget;
 	this.updateRenderTargetMipmap = updateRenderTargetMipmap;

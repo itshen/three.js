@@ -264,6 +264,7 @@ import './src/renderers/webgl/WebGLShadowCache.tests.js'; // YEOU: layered shado
 import './src/renderers/webgl/WebGLInstanceCull.tests.js'; // YEOU: per-instance frustum culling
 import './src/renderers/webgl/WebGLState.tests.js';
 import './src/renderers/webgl/WebGLTextures.tests.js';
+import './src/renderers/webgl/WebGLTexturesDepthSwap.tests.js'; // YEOU: depth attachment swap
 import './src/renderers/webgl/WebGLUniforms.tests.js';
 import './src/renderers/webgl/WebGLUtils.tests.js';
 

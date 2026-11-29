@@ -128,6 +128,8 @@ class WebGLRenderer {
 			onShaderError: null
 		};
 
+		let _depthAttachmentSwap = true; // YEOU: see this.yeou.depthAttachmentSwap
+
 		// YEOU: switches for the fork's render-path changes, all on by default. They exist so a
 		// change can be toggled inside one running page and compared frame for frame.
 		this.yeou = {
@@ -213,7 +215,28 @@ class WebGLRenderer {
 			 * program cache key: toggling it switches programs on the next draw. RawShaderMaterial is never affected.
 			 * @type {boolean}
 			 */
-			sharedFrameUBO: true
+			sharedFrameUBO: true,
+
+			/**
+			 * When a render target's depth attachment is replaced by a depth-only buffer (a DepthFormat depthTexture,
+			 * or a depth renderbuffer without stencilBuffer), detach whatever was left on the stencil attachment point
+			 * (WebGLTextures). Upstream leaves the previous DepthStencilFormat texture there, so assigning a DepthFormat
+			 * texture to renderTarget.depthTexture after a DepthStencilFormat one makes the framebuffer incomplete
+			 * ("Depth and stencil attachments are not the same") and every later clear and draw into it fails.
+			 * Framebuffers that never swap are unaffected. false restores the upstream behaviour.
+			 * @type {boolean}
+			 */
+			get depthAttachmentSwap() {
+
+				return _depthAttachmentSwap;
+
+			},
+			set depthAttachmentSwap( value ) {
+
+				_depthAttachmentSwap = value === true;
+				if ( textures !== undefined ) textures.yeouDepthSwap( _depthAttachmentSwap );
+
+			}
 
 		};
 
@@ -399,6 +422,7 @@ class WebGLRenderer {
 			info = new WebGLInfo( _gl );
 			properties = new WebGLProperties();
 			textures = new WebGLTextures( _gl, extensions, state, properties, capabilities, utils, info );
+			textures.yeouDepthSwap( _depthAttachmentSwap ); // YEOU: see this.yeou.depthAttachmentSwap
 			cubemaps = new WebGLCubeMaps( _this );
 			cubeuvmaps = new WebGLCubeUVMaps( _this );
 			attributes = new WebGLAttributes( _gl );
