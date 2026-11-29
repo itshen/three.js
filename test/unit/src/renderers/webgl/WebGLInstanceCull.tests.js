@@ -14,6 +14,7 @@ import { Frustum } from '../../../../../src/math/Frustum.js';
 import { Sphere } from '../../../../../src/math/Sphere.js';
 import { Color } from '../../../../../src/math/Color.js';
 import { DataTexture } from '../../../../../src/textures/DataTexture.js';
+import { ShaderChunk } from '../../../../../src/renderers/shaders/ShaderChunk.js';
 
 const OPTIONS = { instanceCullMin: 4, instanceCullMargin: 0.1, instanceCullPadding: 0.3 };
 
@@ -357,6 +358,27 @@ export default QUnit.module( 'Renderers', () => {
 				mesh = scatter( 200 );
 				assert.strictEqual( h.cull.view( mesh, mesh.geometry, mesh.material, cam, OPTIONS ), null, 'program reads gl_InstanceID' );
 				assert.ok( h.cull.usesInstanceID( h.program ), 'usesInstanceID' );
+
+			} );
+
+			QUnit.test( 'gl_InstanceID only counts in live code', ( assert ) => {
+
+				const cam = camera( 0, 0, 0 );
+				const live = ( src ) => harness( src ).cull.usesInstanceID( harness( src ).program );
+				const chunk = 'void main() {\n' + ShaderChunk.morphinstance_vertex + '\n}';
+
+				assert.notOk( live( chunk ), 'built-in morphinstance chunk without USE_INSTANCING_MORPH' );
+				assert.ok( live( '#define USE_INSTANCING_MORPH\n' + chunk ), 'same chunk with the define' );
+				assert.notOk( live( '// gl_InstanceID\n/* gl_InstanceID */\nvoid main() {}' ), 'comments' );
+				assert.ok( live( '#define IID float( gl_InstanceID )\nvoid main() { float k = IID; }' ), 'macro body' );
+				assert.ok( live( '#if NUM_X > 0\nfloat k = float( gl_InstanceID );\n#endif' ), 'unknown #if counts as live' );
+				assert.ok( live( '#ifdef A\n#else\nfloat k = float( gl_InstanceID );\n#endif' ), '#else of an undefined #ifdef' );
+				assert.notOk( live( '#define A\n#ifdef A\n#else\nfloat k = float( gl_InstanceID );\n#endif' ), '#else of a defined #ifdef' );
+				assert.notOk( live( '#ifndef B\n#ifdef A\nfloat k = float( gl_InstanceID );\n#endif\n#endif' ), 'nested dead branch' );
+
+				const h = harness( chunk );
+				const mesh = scatter( 200 );
+				assert.ok( h.cull.view( mesh, mesh.geometry, mesh.material, cam, OPTIONS ) !== null, 'built-in material source is culled' );
 
 			} );
 
