@@ -16029,8 +16029,8 @@ class InstancedBufferAttribute extends BufferAttribute {
 // A mesh is handled when all of these hold: instanceCull is not false; frustumCulled is true, or instanceCull is true
 // (instances move on their own and the matrices are their real placement); count >= minCount; no morphTexture; the
 // geometry is not an InstancedBufferGeometry and every instanced geometry attribute is a plain
-// InstancedBufferAttribute with meshPerAttribute 1; the program does not read gl_InstanceID (reordering would change
-// what the shader sees). Anything else draws as upstream.
+// InstancedBufferAttribute with meshPerAttribute 1; live code of the program does not read gl_InstanceID (reordering
+// would change what the shader sees; see reachesInstanceID). Anything else draws as upstream.
 //
 // Instance spheres are the geometry bounding sphere moved by the instance and object matrices, with the radius scaled
 // by ( 1 + margin ) and grown by padding + object.instanceCullPad, so shader displacement (wind sway) inside that
@@ -16062,6 +16062,80 @@ function samePose( camera, view ) {
 
 }
 
+// Whether live code in a GLSL source reaches gl_InstanceID. Built-in chunks mention it in code the preprocessor drops
+// (morphinstance_vertex under #ifdef USE_INSTANCING_MORPH is in every built-in material), so a plain text search
+// would turn culling off for nearly every mesh. #ifdef / #ifndef branches are resolved against the source's own
+// #define lines; any other #if / #elif counts as live, so an unclear source keeps the mesh drawn as upstream.
+function reachesInstanceID( src ) {
+
+	if ( src.includes( 'gl_InstanceID' ) === false ) return false;
+
+	const code = src.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/.*$/gm, '' );
+	const defined = new Set();
+	const reDefine = /^[ \t]*#[ \t]*define[ \t]+(\w+)/gm;
+	let m;
+
+	while ( ( m = reDefine.exec( code ) ) !== null ) defined.add( m[ 1 ] );
+
+	// each entry: liveness outside the block, and for #ifdef / #ifndef the branch condition (null when unknown)
+	const stack = [];
+	let live = true;
+
+	for ( const line of code.split( '\n' ) ) {
+
+		const d = /^[ \t]*#[ \t]*(\w+)[ \t]*(\w*)/.exec( line );
+
+		if ( d === null ) {
+
+			if ( live && line.includes( 'gl_InstanceID' ) ) return true;
+			continue;
+
+		}
+
+		const directive = d[ 1 ];
+
+		if ( directive === 'ifdef' || directive === 'ifndef' ) {
+
+			const cond = ( directive === 'ifdef' ) === defined.has( d[ 2 ] );
+			stack.push( { outer: live, cond } );
+			live = live && cond;
+
+		} else if ( directive === 'if' ) {
+
+			stack.push( { outer: live, cond: null } );
+
+		} else if ( directive === 'elif' ) {
+
+			const top = stack[ stack.length - 1 ];
+			if ( top === undefined ) return true;
+			top.cond = null;
+			live = top.outer;
+
+		} else if ( directive === 'else' ) {
+
+			const top = stack[ stack.length - 1 ];
+			if ( top === undefined ) return true;
+			live = top.outer && ( top.cond === null || top.cond === false );
+
+		} else if ( directive === 'endif' ) {
+
+			const top = stack.pop();
+			if ( top === undefined ) return true;
+			live = top.outer;
+
+		} else if ( live && line.includes( 'gl_InstanceID' ) ) {
+
+			// a macro body (#define IID gl_InstanceID) may be expanded anywhere
+			return true;
+
+		}
+
+	}
+
+	return false;
+
+}
+
 function WebGLInstanceCull( gl, attributes, bindingStates, properties ) {
 
 	const states = new WeakMap();
@@ -16077,8 +16151,7 @@ function WebGLInstanceCull( gl, attributes, bindingStates, properties ) {
 
 		if ( v === undefined ) {
 
-			const src = gl.getShaderSource( program.vertexShader ) || '';
-			v = src.includes( 'gl_InstanceID' );
+			v = reachesInstanceID( gl.getShaderSource( program.vertexShader ) || '' );
 			programID.set( program, v );
 
 		}
