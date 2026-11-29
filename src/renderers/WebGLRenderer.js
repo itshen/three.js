@@ -166,6 +166,15 @@ class WebGLRenderer {
 
 		};
 
+		/**
+		 * YEOU: called by renderBufferDirect for every draw (camera views and shadow maps alike), after empty
+		 * instanced draws are skipped and before any program or state work. Return false to skip this draw;
+		 * onBeforeRender / onAfterRender still run. Calling renderBufferDirect from inside the filter is allowed
+		 * (the filter is called again for that inner draw). null (default) draws everything, as upstream.
+		 * @type {?function(Camera, Scene, BufferGeometry, Material, Object3D, ?Object): boolean}
+		 */
+		this.drawFilter = null;
+
 		// clearing
 
 		this.autoClear = true;
@@ -787,6 +796,8 @@ class WebGLRenderer {
 			if ( scene === null ) scene = _emptyScene; // renderBufferDirect second parameter used to be fog (could be null)
 
 			if ( _this.yeou.skipEmptyDraws === true && ( ( object.isInstancedMesh === true && object.count === 0 ) || ( geometry.isInstancedBufferGeometry === true && geometry.instanceCount === 0 ) ) ) return; // YEOU: see this.yeou
+
+			if ( _this.drawFilter !== null && _this.drawFilter( camera, scene, geometry, material, object, group ) === false ) return; // YEOU: see this.drawFilter
 
 			const frontFaceCW = ( object.isMesh && object.matrixWorld.determinant() < 0 );
 
