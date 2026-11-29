@@ -199,6 +199,16 @@ export default QUnit.module( 'Core', () => {
 
 		} );
 
+		QUnit.test( 'viewCulled (YEOU)', ( assert ) => {
+
+			const a = new Object3D();
+			assert.strictEqual( a.viewCulled, false, 'off by default' );
+			a.viewCulled = true;
+			assert.strictEqual( a.clone().viewCulled, true, 'clone() keeps it' );
+			assert.strictEqual( a.visible, true, 'does not touch visible' );
+
+		} );
+
 		QUnit.todo( 'castShadow', ( assert ) => {
 
 			assert.ok( false, 'everything\'s gonna be alright' );
@@ -1359,6 +1369,7 @@ export default QUnit.module( 'Core', () => {
 
 			b.frustumCulled = false;
 			b.renderOrder = 1;
+			b.viewCulled = true;
 
 			b.userData[ 'foo' ] = 'bar';
 

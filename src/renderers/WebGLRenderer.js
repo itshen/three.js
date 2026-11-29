@@ -1373,7 +1373,7 @@ class WebGLRenderer {
 
 		function projectObject( object, camera, groupOrder, sortObjects ) {
 
-			if ( object.visible === false ) return;
+			if ( object.visible === false || object.viewCulled === true ) return; // YEOU: viewCulled, see Object3D
 
 			const visible = object.layers.test( camera.layers );
 
